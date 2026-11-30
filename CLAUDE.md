@@ -474,8 +474,11 @@ Mesuré : **43 MIPS** sur une boucle serrée. Programmes GCC exécutés : `gcc-1
    est candidat (sort à un événement dû, un point d'arrêt, un arrêt, une attente, ou un accès à un périphérique : `m63f09_io_count`,
    compté dans `m63f09_read8`/`m63f09_write8` hors mémoire) ; (4) pointeur de code dans `f8` (lié à l'adresse : un saut le rend inactif) ;
    (5) numéro de cœur `c->id` (évite une division). Registre `ICOUNT` (instructions exécutées). Reste : l'exécution elle-même (environ
-   200 instructions d'hôte par instruction dans `step_inner`), l'ordonnanceur à plusieurs cœurs actifs, la MMU en service ; le lancement
-   coûte 0,9 s (étalonnage de `sim_get_rom_delay_factor` dans `sim_timer.c`, amont : non touché).
+   200 instructions d'hôte par instruction dans `step_inner`), l'ordonnanceur à plusieurs cœurs actifs, la MMU en service.
+   **Lancement 930 -> 455 ms** (accord du propriétaire pour toucher `sim_timer.c`, fichier amont) : chronométré, `sim_os_ms_sleep_init`
+   315 ms, étalonnage de la boucle de délai de la ROM 470-490 ms, résolution de l'horloge 100 ms. L'étalonnage de la ROM ne sert qu'aux
+   VAX (`sim_rom_read_with_delay` : `vax_sysdev.c`, `vax630_sysdev.c`, `vax4xx_stddev.c`, `vax4nn_stddev.c`, `vax_va.c`) : il n'est plus
+   fait dans `sim_timer_init` mais au premier appel de `sim_get_rom_delay_factor` ou de `sim_rom_read_with_delay` (même interface).
 
 ### Décisions ou informations attendues du propriétaire
 
@@ -490,6 +493,7 @@ Mesuré : **43 MIPS** sur une boucle serrée. Programmes GCC exécutés : `gcc-1
 - Répondre en français ; messages de commit en anglais, avec la ligne d'attribution habituelle.
 - **Toujours demander avant de commiter** ; `master` est notre propre branche (on ne suit jamais l'amont) ; la branche `63f09` a été supprimée (2026-11-11). Les fins de ligne : l'index de l'amont stocke 430 fichiers en CRLF, `.gitattributes` impose LF : `git status` les montre modifiés ; ne jamais faire `git commit -a`, ajouter les fichiers par leur nom.
 - Chaque nouveau fichier source du port porte la ligne de copyright « Dr. BERTRAND Joël » et Claude, ajoutée à la création.
-- Ne pas modifier les fichiers amont sauf le `makefile` (quelques lignes), pour garder la fusion avec `simh/simh` simple.
+- Ne pas modifier les fichiers amont sauf le `makefile` (quelques lignes), pour garder la fusion avec `simh/simh` simple. Exception
+  acceptée par le propriétaire (2026-11-30) : `sim_timer.c`, étalonnage de la ROM rendu paresseux (une ligne retirée, trois ajoutées).
 - Construire avec `make -j5 m63f09`. Fichiers durables sous `~/cvs/gcc` (jamais dans `/tmp`).
 - Un travail lourd à la fois ; ne pas lancer de simulation VHDL en parallèle d'une qualification en cours.

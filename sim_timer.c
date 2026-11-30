@@ -1165,7 +1165,10 @@ sim_throttle_unit.action = &sim_throt_svc;
 sim_register_clock_unit_tmr (&SIM_INTERNAL_UNIT, SIM_INTERNAL_CLK);
 sim_idle_enab = FALSE;                                  /* init idle off */
 sim_idle_rate_ms = sim_os_ms_sleep_init ();             /* get OS timer rate */
-sim_set_rom_delay_factor (sim_get_rom_delay_factor ()); /* initialize ROM delay factor */
+/* The ROM delay factor (about half a second of calibration) is no longer
+   computed here : sim_get_rom_delay_factor and sim_rom_read_with_delay
+   calibrate it at their first use, so only the simulators that use it
+   (VAX) pay for it. */
 
 sim_stop_time = clock_last = clock_start = sim_os_msec ();
 sim_os_clock_resoluton_ms = 1000;
@@ -3819,6 +3822,9 @@ static volatile int32 rom_loopval = 0;
 SIM_NOINLINE int32 sim_rom_read_with_delay (int32 val)
 {
 uint32 i, l = sim_rom_delay;
+
+if (l == 0)                                             /* first use : calibrate now */
+    l = sim_get_rom_delay_factor ();
 
 for (i = 0; i < l; i++)
     rom_loopval |= (rom_loopval + val) ^ _rom_swapb (_rom_swapb (rom_loopval + val));
