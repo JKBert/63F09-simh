@@ -5,6 +5,8 @@
 
   gdb/carre.c  compiled -m63f09 -msoc -O0 -g : breakpoint on a function (after its prologue), its argument, the backtrace,
                finish (the int of 4 bytes returned in X), next, a global and a local variable, the thread of core 0.
+  gdb/flottant.c  compiled -m63f09hf : finish of a float function (FP0, low 32 bits) and of a double one, $fp0.f, a write of
+               $fp1 read back after a flush of the register cache of gdb.
   smp/lock.s   two cores : a breakpoint reached by core 1 (thread 2), stepi on that thread only (core 0 does not move), the
                write of a variable (set var), continue to the end.
 """
@@ -57,6 +59,19 @@ checks = [r'Breakpoint 1, carre \(n=1\) at .*carre\.c', r'#1 .* in main \(\) at 
           r'\$3 = 2', r'\$4 = 1', r'Thread 1 \(core 0\)']
 miss = [c for c in checks if not re.search(c, out)]
 print('%-6s   %s' % ('carre', 'OK' if not miss else 'FAIL, missing : %s' % miss))
+bad += 1 if miss else 0
+
+elf = os.path.join(tmp, 'flottant.elf')
+r = subprocess.run([os.path.join(BIN, 'm6809-unknown-elf-gcc'), '-m63f09hf', '-msoc', '-O0', '-g',
+                    os.path.join(HERE, 'gdb', 'flottant.c'), '-o', elf], capture_output=True, text=True)
+if r.returncode:
+    sys.exit('build failed: %s' % r.stderr)
+out = session(tmp, elf, 'break moitie\nbreak carre\ncontinue\nfinish\nprint $fp0.f\nprint/x $fp0.raw\ncontinue\nfinish\n'
+              'set var $fp1.d = 6.5\nmaint flush register-cache\nprint $fp1.d\nnext\nprint gf\nprint gd\ndelete\ncontinue')
+checks = [r'Breakpoint 1, moitie \(x=3\)', r'Value returned is \$1 = 1\.5', r'\$2 = 1\.5', r'\$3 = 0x3fc00000',
+          r'Breakpoint 2, carre \(x=1\.5\)', r'Value returned is \$4 = 2\.25', r'\$5 = 6\.5', r'\$6 = 1\.5', r'\$7 = 2\.25']
+miss = [c for c in checks if not re.search(c, out)]
+print('%-6s   %s' % ('fpu', 'OK' if not miss else 'FAIL, missing : %s' % miss))
 bad += 1 if miss else 0
 
 elf = os.path.join(tmp, 'lock.elf')

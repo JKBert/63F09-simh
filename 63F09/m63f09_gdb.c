@@ -22,7 +22,8 @@
    The command GDB [port] (1234 by default) waits for m6809-unknown-elf-gdb (target remote :port) and serves its packets until it
    detaches, kills or closes the connection ; the simulator then goes back to its prompt, stopped.
    Registers : the raw registers of gdb/m6809-tdep.c, in its order, big-endian : PC S U X Y (2 or 4 bytes), DP CC A B E F (1 byte),
-   V (2 or 4 bytes), DS (2 bytes).  The width (4 for a 63F09 32-bit program) comes from the flags of the ELF loaded (else from MD of
+   V (2 or 4 bytes), DS (2 bytes), then for a program with the FPU (flag 2 of the ELF) FP0-FP15 (8 bytes, FP0 the top of the
+   stack, a single in the low 32 bits) and FPCC (1 byte).  The width (4 for a 63F09 32-bit program) comes from the flags of the ELF loaded (else from MD of
    the core), the same rule as gdb, which takes it from the ELF it reads.
    Memory : the addresses of gdb are logical addresses of the selected core, through its MMU and its state, without any effect on the
    MMU ; only memory is read or written (never the register of a device) ; the ROM can be written.
@@ -181,13 +182,26 @@ static t_uint64 get_hex (const char **p, int n)
     return v;
 }
 
+/* Registers of gdb/m6809-tdep.c : 13, or 30 with the FPU (FP0-FP15 of 8 bytes, FPCC of 1 byte, after DS) */
+static int fpu_of (void)
+{
+    return m63f09_elf_loaded && (m63f09_elf_flags & 2) != 0;
+}
+
+static int nregs (void)
+{
+    return fpu_of () ? 30 : 13;
+}
+
 /* register k of gdb/m6809-tdep.c : its size and a pointer-free read / write */
 static int reg_size (int k, int w)
 {
     static const int sz[13] = { 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 0, 2 };
 
-    if (k < 0 || k > 12)
+    if (k < 0 || k >= nregs ())
         return 0;
+    if (k >= 13)
+        return k == 29 ? 1 : 8;
     return (k <= 4 || k == 11) ? (w ? 4 : 2) : sz[k];
 }
 
@@ -208,7 +222,9 @@ static t_uint64 reg_get (const m63f09_core_t *c, int k, int w)
     case 9: return c->e;
     case 10: return c->f;
     case 11: return c->v & m;
-    default: return c->ds;
+    case 12: return c->ds;
+    case 29: return c->fpcc;
+    default: return c->fp[k - 13];
     }
 }
 
@@ -229,7 +245,9 @@ static void reg_set (m63f09_core_t *c, int k, int w, t_uint64 v)
     case 9: c->e = (uint8) v; break;
     case 10: c->f = (uint8) v; break;
     case 11: c->v = (uint32) (v & m) | (c->v & u); break;
-    default: c->ds = (uint16) v; break;
+    case 12: c->ds = (uint16) v; break;
+    case 29: c->fpcc = (uint8) v; break;
+    default: c->fp[k - 13] = v; break;
     }
 }
 
@@ -292,12 +310,12 @@ static t_stat serve (void)
         case 'g': {
             char *o = out;
 
-            for (k = 0; k < 13; k++)
+            for (k = 0; k < nregs (); k++)
                 o = put_hex (o, reg_get (c, k, w), reg_size (k, w));
             break;
         }
         case 'G':
-            for (k = 0; k < 13; k++)
+            for (k = 0; k < nregs (); k++)
                 reg_set (c, k, w, get_hex (&p, reg_size (k, w)));
             strcpy (out, "OK");
             break;

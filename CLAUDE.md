@@ -144,7 +144,8 @@ Répertoire **`63F09/`** ajouté à ce dépôt (aucun fichier amont modifié, sa
   un thread par cœur (s = une instruction du cœur choisi : `m63f09_step_core`) ; Ctrl-C par une unité de scrutation (`gdb_unit`,
   20 ms) ; `run_cmd (RU_CONT)` pour courir. Trois défauts de `gdb/m6809-tdep.c` corrigés le même jour (binutils-gdb, révision 111) :
   V et DS mal dimensionnés, aucune table DWARF -> gdb (les variables étaient illisibles), valeur de retour lue dans X:D. Essai
-  `run_gdb.py` (gdb installé). Non fait : les registres FPU, les points d'observation (watchpoints), un programme 16 bits (un ELF 16 bits
+  `run_gdb.py` (gdb installé). Registres FPU ajoutés le même jour (après DS : FP0-FP15 sur 8 octets, FPCC sur 1, seulement si l'ELF a
+  le bit FPU ; binutils-gdb révision 112). Non fait : les points d'observation (watchpoints), un programme 16 bits (un ELF 16 bits
   n'est pas exécutable par le simulateur : le cœur 16 bits ne voit que le segment $FFFF).
 
 ## Jalons et critères de réussite
