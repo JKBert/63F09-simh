@@ -199,12 +199,18 @@ int m63f09_mmu_peek (const m63f09_core_t *c, uint32 la, t_uint64 *pa);         /
 /* m63f09_cpu.c : the bytes at logical address la for core c, through its MMU and its state (16-bit : $FFFF:la), no side effect ;
    returns how many could be read (it stops at the first that cannot) */
 int m63f09_peek_bytes (const m63f09_core_t *c, uint32 la, uint8 *buf, int n);
+int m63f09_poke_bytes (const m63f09_core_t *c, uint32 la, const uint8 *buf, int n);
+extern int m63f09_step_core;                            /* gdb : stop after one instruction of this core (-1 : none) */
+extern uint32 m63f09_elf_flags;                         /* e_flags of the last ELF loaded (bit 0 : 32-bit, bit 1 : FPU) */
+extern int m63f09_elf_loaded;
+extern CTAB m63f09_cmds[];                              /* commands of this simulator (m63f09_gdb.c : GDB) */
 /* Cycles a device adds to the instruction being executed (the context engine holds the core during a command) */
 extern int32 m63f09_stall;
 /* Interleaving of the cores (m63f09_co.c, SET CPU INTERLEAVE) : 0 between instructions, 1 between the bus accesses by the time of
    each core, 2 between the bus accesses at random (seeded) */
 extern int m63f09_interleave;
 extern int m63f09_co_drain;
+extern int m63f09_co_alone;
 int m63f09_co_run (int id, m63f09_core_t *c, int *r, int *cycles);
 void m63f09_co_yield (uint32 pos);
 int m63f09_co_busy (int id);

@@ -50,6 +50,7 @@ static co_t co[M63_MAXCORES];
 static ucontext_t sched;
 static int co_cur = -1;                                 /* the context that runs, -1 : the scheduler */
 int m63f09_co_drain = 0;                                /* the yields return at once (an instruction is finished as a whole) */
+int m63f09_co_alone = 0;                                /* no other core can run now : the yields return at once */
 
 static void co_main (void)
 {
@@ -102,7 +103,7 @@ void m63f09_co_yield (uint32 pos)
 {
     co_t *k;
 
-    if (co_cur < 0 || m63f09_co_drain)
+    if (co_cur < 0 || m63f09_co_drain || m63f09_co_alone)
         return;
     k = &co[co_cur];
     k->pos = pos;

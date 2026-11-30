@@ -190,6 +190,31 @@ int m63f09_peek_bytes (const m63f09_core_t *c, uint32 la, uint8 *buf, int n)
     return k;
 }
 
+/* Debugger writes (gdb): memory only, through the MMU of the core without any effect on it ; the ROM can be written (as DEPOSIT).
+   Returns how many bytes were written. */
+int m63f09_poke_bytes (const m63f09_core_t *c, uint32 la, const uint8 *buf, int n)
+{
+    int k;
+
+    for (k = 0; k < n; k++) {
+        uint32 a = la + (uint32) k;
+        t_uint64 pa;
+        uint8 *p;
+
+        if (!(c->md & MD_32))
+            a = 0xFFFF0000u | (a & 0xFFFF);
+        if (m63f09_mmu_peek (c, a, &pa))
+            break;
+        p = map_byte ((t_addr) pa, 1, 1);
+        if (!p)
+            break;
+        *p = buf[k];
+    }
+    return k;
+}
+
+int m63f09_step_core = -1;                              /* gdb : the run stops after one instruction of this core */
+
 /* SCP interface -------------------------------------------------------------------------------------------------- */
 
 /* EXAMINE : a physical address ; with -V a logical address of core 0 (the core whose registers the CPU device shows), translated by its
@@ -384,6 +409,7 @@ static t_stat cpu_reset (DEVICE *dptr)
     uint32 vec;
 
     sim_vm_fprint_stopped = &cpu_fprint_stopped;
+    sim_vm_cmd = m63f09_cmds;
     {
         static int first = 1;                           /* test aid : M63F09_INTERLEAVE=ACCESS or RANDOM[:seed] is the default */
         const char *e = getenv ("M63F09_INTERLEAVE");
@@ -698,6 +724,10 @@ static t_stat finish (m63f09_core_t *c, int r, int cycles, int32 *steps)
         sim_interval -= (int32) (low - sys_now);
         sys_now = low;
     }
+    if (m63f09_step_core == (int) (c - m63f09_cores)) {
+        m63f09_step_core = -1;
+        return SCPE_STEP;
+    }
     if (*steps > 0 && --*steps == 0)
         return SCPE_STEP;
     return SCPE_OK;
@@ -789,7 +819,10 @@ t_stat sim_instr (void)
             if (hist_n)
                 hist_pend[id] = hist_begin (c);
         }
-        if (m63f09_interleave) {
+        /* alone : no other core can run (one candidate, or this core holds LOCK) : no context, no yield (a core woken by an access of
+           this instruction runs from the next one) */
+        m63f09_co_alone = lk >= 0 || nc <= 1;
+        if (m63f09_interleave && (m63f09_co_busy (id) || !m63f09_co_alone)) {
             if (!m63f09_co_run (id, c, &r, &cycles))
                 continue;                               /* suspended before a bus access : the scheduler chooses again */
         }

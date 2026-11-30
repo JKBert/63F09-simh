@@ -274,7 +274,7 @@ static void bus_yield (ctx_t *x)
     int32 st;
 
     x->nacc++;
-    if (!m63f09_interleave)
+    if (!m63f09_interleave || m63f09_co_alone)
         return;
     tp = trap_pc;
     tc = trap_cause;

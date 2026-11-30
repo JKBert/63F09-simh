@@ -138,7 +138,14 @@ Répertoire **`63F09/`** ajouté à ce dépôt (aucun fichier amont modifié, sa
   dans son README). Côté SIMH : `sim_video` (SDL2, `vid_draw`, `vid_poll_kb`, `vid_poll_mouse`, `vid_screenshot` pour des tests
   graphiques), `sim_ether` (PCAP/TAP/VDE/slirp), disques via `sim_disk`. Pas d'API audio dans SIMH : à ajouter (SDL audio).
   **Écrire d'abord la spécification d'interface du FPGA.**
-- **gdb** : stub RSP (~500 lignes) à écrire ; le numérotage des registres doit suivre `gdb/m6809-tdep.c` de binutils-gdb.
+- **gdb** : fait le 2026-11-30 (`m63f09_gdb.c`, commande `GDB [port]`, 1234 par défaut). Registres dans l'ordre de `gdb/m6809-tdep.c`
+  (PC S U X Y, DP CC A B E F, V, DS ; largeur 2 ou 4 d'après les drapeaux de l'ELF chargé) ; mémoire logique du cœur choisi par
+  `m63f09_peek_bytes`/`m63f09_poke_bytes` (MMU sans effet, mémoire seulement, ROM inscriptible) ; Z0/z0 = points d'arrêt de SIMH ;
+  un thread par cœur (s = une instruction du cœur choisi : `m63f09_step_core`) ; Ctrl-C par une unité de scrutation (`gdb_unit`,
+  20 ms) ; `run_cmd (RU_CONT)` pour courir. Trois défauts de `gdb/m6809-tdep.c` corrigés le même jour (binutils-gdb, révision 111) :
+  V et DS mal dimensionnés, aucune table DWARF -> gdb (les variables étaient illisibles), valeur de retour lue dans X:D. Essai
+  `run_gdb.py` (gdb installé). Non fait : les registres FPU, les points d'observation (watchpoints), un programme 16 bits (un ELF 16 bits
+  n'est pas exécutable par le simulateur : le cœur 16 bits ne voit que le segment $FFFF).
 
 ## Jalons et critères de réussite
 

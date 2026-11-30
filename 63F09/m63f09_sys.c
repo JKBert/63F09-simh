@@ -39,7 +39,7 @@ extern DEVICE dma_dev;
 extern DEVICE mmu_dev;
 extern DEVICE bac_dev;
 extern DEVICE ptm0_dev, ptm1_dev;
-extern DEVICE pia_dev, amc_dev, spi_dev, twi_dev, ps2_dev, eth_dev, i2s_dev;
+extern DEVICE pia_dev, amc_dev, spi_dev, twi_dev, ps2_dev, eth_dev, i2s_dev, gdb_dev;
 extern DEVICE wdg_dev;
 extern REG cpu_reg[];
 uint16 m63f09_dis_arch (void);
@@ -47,6 +47,8 @@ uint16 m63f09_dis_arch (void);
 char sim_name[] = "63F09 SoC";
 
 REG *sim_PC = &cpu_reg[0];
+uint32 m63f09_elf_flags = 0;
+int m63f09_elf_loaded = 0;
 
 int32 sim_emax = M63_MAXINSN;
 
@@ -65,6 +67,7 @@ DEVICE *sim_devices[] = {
     &ps2_dev,
     &eth_dev,
     &i2s_dev,
+    &gdb_dev,
     &wdg_dev,
     &mmu_dev,
     NULL
@@ -131,6 +134,8 @@ static t_stat load_elf (const uint8 *f, size_t size)
             bytes += pmemsz;
         }
         sim_printf ("ELF (segments): %u segments, %u bytes, entry 0x%08X, flags 0x%X\n", loaded, bytes, be32 (f + 24), flags);
+        m63f09_elf_flags = flags;
+        m63f09_elf_loaded = 1;
         return SCPE_OK;
     }
     if (shoff == 0 || shentsize < 40 || (size_t) shoff + (size_t) shnum * shentsize > size
@@ -168,6 +173,8 @@ static t_stat load_elf (const uint8 *f, size_t size)
     }
     sim_printf ("ELF: %u sections, %u bytes, entry 0x%08X, flags 0x%X (%s%s)\n", loaded, bytes, be32 (f + 24), flags,
                 (flags & 1) ? "32-bit (63F09)" : "16-bit", (flags & 2) ? ", FPU" : "");
+    m63f09_elf_flags = flags;
+    m63f09_elf_loaded = 1;
     return SCPE_OK;
 }
 
