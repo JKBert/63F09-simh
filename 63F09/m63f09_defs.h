@@ -195,6 +195,10 @@ int m63f09_mmu_pf_level (const m63f09_core_t *c);
 void m63f09_mmu_pf_begin (const m63f09_core_t *c);
 void m63f09_mmu_pf_done (const m63f09_core_t *c);
 void m63f09_mmu_pf_rti (const m63f09_core_t *c);
+int m63f09_mmu_peek (const m63f09_core_t *c, uint32 la, t_uint64 *pa);         /* for the debugger: no side effect ; 1 if not mapped */
+/* m63f09_cpu.c : the bytes at logical address la for core c, through its MMU and its state (16-bit : $FFFF:la), no side effect ;
+   returns how many could be read (it stops at the first that cannot) */
+int m63f09_peek_bytes (const m63f09_core_t *c, uint32 la, uint8 *buf, int n);
 /* Cycles a device adds to the instruction being executed (the context engine holds the core during a command) */
 extern int32 m63f09_stall;
 /* DMA 63F44, context channel (m63f09_dma.c) */

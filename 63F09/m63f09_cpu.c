@@ -162,17 +162,166 @@ static t_addr fetch_pa (const m63f09_core_t *c, uint32 pc)
     return PA_PREFIX | ((c->md & MD_32) ? pc : (0xFFFF0000u | (pc & 0xFFFF)));
 }
 
+/* Debugger reads: memory only (a device register is never read, a read could change it), through the MMU of the core without any
+   effect on it */
+int m63f09_peek_bytes (const m63f09_core_t *c, uint32 la, uint8 *buf, int n)
+{
+    int k;
+
+    for (k = 0; k < n; k++) {
+        uint32 a = la + (uint32) k;
+        t_uint64 pa;
+        uint8 *p;
+
+        if (!(c->md & MD_32))
+            a = 0xFFFF0000u | (a & 0xFFFF);
+        if (m63f09_mmu_peek (c, a, &pa))
+            break;
+        p = map_byte ((t_addr) pa, 1, 0);
+        if (!p)
+            break;
+        buf[k] = *p;
+    }
+    return k;
+}
+
 /* SCP interface -------------------------------------------------------------------------------------------------- */
 
+/* EXAMINE : a physical address ; with -V a logical address of core 0 (the core whose registers the CPU device shows), translated by its
+   MMU and its state, memory only.  The display of the PC at a stop of SCP (STEP, Ctrl-E) uses -V. */
 static t_stat cpu_ex (t_value *vptr, t_addr addr, UNIT *uptr, int32 sw)
 {
     uint8 v;
 
-    if (addr > PA_MASK || m63f09_read8 (addr, &v))
+    if (sw & SWMASK ('V')) {
+        if (addr > 0xFFFFFFFFu || m63f09_peek_bytes (&m63f09_cores[0], (uint32) addr, &v, 1) != 1)
+            return SCPE_NXM;
+    }
+    else if (addr > PA_MASK || m63f09_read8 (addr, &v))
         return SCPE_NXM;
     if (vptr)
         *vptr = v;
     return SCPE_OK;
+}
+
+/* History : one entry per instruction executed (SET CPU HISTORY=n, SHOW CPU HISTORY[=n]) : the core, its cycle count, the PC and the
+   bytes of the instruction (read before it runs), the registers after it */
+typedef struct {
+    uint8 core, md, len, cc, a, b, e, f, dp;
+    uint16 ds;
+    uint32 pc, x, y, u, s, v;
+    t_uint64 now;
+    uint8 ins[M63_MAXINSN];
+} hist_t;
+
+#define HIST_MAX    1000000
+
+static hist_t *hist = NULL;
+static int32 hist_n = 0, hist_p = 0;                    /* size, next entry */
+static t_uint64 hist_count = 0;                         /* entries written since the history was set */
+
+static hist_t *hist_begin (const m63f09_core_t *c)
+{
+    hist_t *h = &hist[hist_p];
+
+    h->core = (uint8) (c - m63f09_cores);
+    h->md = c->md;
+    h->pc = c->pc;
+    h->len = (uint8) m63f09_peek_bytes (c, c->pc, h->ins, M63_MAXINSN);
+    return h;
+}
+
+static void hist_end (hist_t *h, const m63f09_core_t *c)
+{
+    h->cc = c->cc; h->a = c->a; h->b = c->b; h->e = c->e; h->f = c->f; h->dp = c->dp; h->ds = c->ds;
+    h->x = c->x; h->y = c->y; h->u = c->u; h->s = c->s; h->v = c->v;
+    h->now = c->now;
+    if (++hist_p >= hist_n)
+        hist_p = 0;
+    hist_count++;
+}
+
+static t_stat cpu_set_hist (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
+{
+    t_stat r;
+    int32 n;
+
+    if (cptr == NULL) {                                 /* SET CPU HISTORY : clears the entries */
+        hist_p = 0;
+        hist_count = 0;
+        return SCPE_OK;
+    }
+    n = (int32) get_uint (cptr, 10, HIST_MAX, &r);
+    if (r != SCPE_OK)
+        return sim_messagef (SCPE_ARG, "HISTORY=n : 0 (off) to %d instructions\n", HIST_MAX);
+    free (hist);
+    hist = NULL;
+    hist_n = hist_p = 0;
+    hist_count = 0;
+    if (n > 0) {
+        hist = (hist_t *) calloc ((size_t) n, sizeof (hist_t));
+        if (hist == NULL)
+            return SCPE_MEM;
+        hist_n = n;
+    }
+    return SCPE_OK;
+}
+
+static t_stat cpu_show_hist (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
+{
+    t_stat r;
+    int32 n = hist_n, k, i;
+
+    if (hist_n == 0)
+        return sim_messagef (SCPE_NOFNC, "History is off (SET CPU HISTORY=n)\n");
+    if (desc != NULL) {                                 /* SHOW CPU HISTORY=n : the last n */
+        n = (int32) get_uint ((const char *) desc, 10, (t_value) hist_n, &r);
+        if (r != SCPE_OK || n == 0)
+            return SCPE_ARG;
+    }
+    if ((t_uint64) n > hist_count)
+        n = (int32) hist_count;
+    fprintf (st, "C  cycles       PC        A  B  E  F  X        Y        U        S        V        DP DS   CC        instruction\n");
+    for (k = n; k > 0; k--) {
+        const hist_t *h;
+        int w;
+
+        i = hist_p - k;
+        if (i < 0)
+            i += hist_n;
+        h = &hist[i];
+        w = (h->md & MD_32) != 0;
+        fprintf (st, "%u  %-12" LL_FMT "u %08X  %02X %02X %02X %02X %08X %08X %08X %08X %08X %02X %04X %c%c%c%c%c%c%c%c  ", h->core,
+                 (t_uint64) h->now, h->pc, h->a, h->b, h->e, h->f, h->x, h->y, h->u, h->s, h->v, h->dp, h->ds,
+                 (h->cc & 0x80) ? 'E' : '-', (h->cc & 0x40) ? 'F' : '-', (h->cc & 0x20) ? 'H' : '-', (h->cc & 0x10) ? 'I' : '-',
+                 (h->cc & 0x08) ? 'N' : '-', (h->cc & 0x04) ? 'Z' : '-', (h->cc & 0x02) ? 'V' : '-', (h->cc & 0x01) ? 'C' : '-');
+        if (h->len == 0)
+            fprintf (st, "(not mapped)");
+        else
+            m63f09_disasm (st, (t_addr) h->pc, h->ins, h->len, m63f09_arch_of_md (h->md), w);
+        fputc ('\n', st);
+    }
+    return SCPE_OK;
+}
+
+/* The end of the message of a stop of the simulator (a stop code of this simulator, not of SCP) : the core that stopped, its PC and the
+   instruction there */
+static t_bool cpu_fprint_stopped (FILE *st, t_stat reason)
+{
+    const m63f09_core_t *c = &m63f09_cores[m63f09_cur];
+    uint8 b[M63_MAXINSN];
+    int n = m63f09_peek_bytes (c, c->pc, b, M63_MAXINSN);
+
+    if (m63f09_ncores > 1)
+        fprintf (st, ", core %d", m63f09_cur);
+    fprintf (st, ", PC: %08X", c->pc);
+    if (n > 0) {
+        fprintf (st, " (");
+        m63f09_disasm (st, (t_addr) c->pc, b, n, m63f09_arch_of_md (c->md), (c->md & MD_32) != 0);
+        fprintf (st, ")");
+    }
+    fputc ('\n', st);
+    return FALSE;
 }
 
 static t_stat cpu_dep (t_value val, t_addr addr, UNIT *uptr, int32 sw)
@@ -187,6 +336,7 @@ static t_stat cpu_reset (DEVICE *dptr)
     int k;
     uint32 vec;
 
+    sim_vm_fprint_stopped = &cpu_fprint_stopped;
     for (k = 0; k < M63_MAXCORES; k++) {
         memset (&m63f09_cores[k], 0, sizeof (m63f09_core_t));
         m63f09_cores[k].cc = CC_I | CC_F;               /* MD = 0: the 6809 state until LDMD */
@@ -384,6 +534,8 @@ MTAB cpu_mod[] = {
     { MTAB_XTD | MTAB_VDV | MTAB_VALR, 0, "CORES", "CORES=n", &cpu_set_cores, &cpu_show_cores, NULL,
       "Number of cores of the SoC, 1 to 8 (default 2, NCPUS of SoC.vhd)" },
     { MTAB_XTD | MTAB_VDV | MTAB_NMO, 1, "STATE", NULL, NULL, &cpu_show_cores, NULL, "Registers of every core" },
+    { MTAB_XTD | MTAB_VDV | MTAB_NMO | MTAB_SHP, 0, "HISTORY", "HISTORY[=n]", &cpu_set_hist, &cpu_show_hist, NULL,
+      "SET : keep the last n instructions (0 : off ; without n : clear) ; SHOW [=n] : the last n" },
     { MTAB_XTD | MTAB_VDV | MTAB_NMO | MTAB_SHP, 0, "DISASM", "DISASM={AUTO|6809|6309|63F09|63F09HF}", &cpu_set_disasm,
       &cpu_show_disasm, NULL, "CPU state used by examine -m (AUTO: the one of MD)" },
     { 0 }
@@ -433,6 +585,14 @@ static void report_unimpl (m63f09_core_t *c)
 t_stat sim_instr (void)
 {
     t_stat reason = SCPE_OK;
+    int32 steps = 0;
+
+    /* STEP n counts instructions (of every core), not the time of the clock queue in which SCP would count it (cycles here) ;
+       while no core can run, it counts cycles of that time */
+    if (sim_step > 0 && !(sim_switches & SWMASK ('T'))) {
+        steps = sim_step;
+        sim_cancel_step ();
+    }
 
     while (reason == SCPE_OK) {
         m63f09_core_t *c = NULL;
@@ -474,6 +634,13 @@ t_stat sim_instr (void)
                 break;
             }
             cycles = sim_interval > 0 ? sim_interval : 1;
+            if (steps > 0) {                            /* STEP while no core can run (sleep, every core waiting) : it */
+                if (cycles > steps)                     /* counts the time that passes, as SCP does */
+                    cycles = steps;
+                steps -= cycles;
+                if (steps == 0)
+                    reason = SCPE_STEP;
+            }
             sys_now += (t_uint64) cycles;
             sim_interval -= cycles;
             continue;
@@ -488,7 +655,16 @@ t_stat sim_instr (void)
             reason = STOP_IBKPT;
             break;
         }
-        r = m63f09_step (c, &cycles);
+        {
+            hist_t *h = hist_n ? hist_begin (c) : NULL;
+
+            r = m63f09_step (c, &cycles);
+            if (h) {
+                c->now += (t_uint64) (cycles > 0 ? cycles : 1);
+                hist_end (h, c);                        /* the cycle count after the instruction */
+                c->now -= (t_uint64) (cycles > 0 ? cycles : 1);
+            }
+        }
         if (r == STOP_LOOP && m63f09_ncores > 1) {     /* one core spins: the others go on (the stop is decided above) */
             c->spin = 1;
             r = 0;
@@ -516,6 +692,8 @@ t_stat sim_instr (void)
             sim_interval -= (int32) (low - sys_now);
             sys_now = low;
         }
+        if (steps > 0 && --steps == 0)
+            reason = SCPE_STEP;
     }
     return reason;
 }

@@ -442,7 +442,10 @@ Mesuré : **43 MIPS** sur une boucle serrée. Programmes GCC exécutés : `gcc-1
 3. **SMP** : fait (2026-11-30) ; les cœurs s'entrelacent par instruction entière (pas de partage du bus entre deux octets d'un accès).
 4. **Validations manquantes** : arithmétique ordinaire sur `O`, `V`, `Q`, `W` ; formes `,R++`/`,--R` avec les pas 1/2/4/8 sur `LDO`/`STO` ; la pile `PSH`/`PUL` avec `DS`, `V`, `E`, `F` dans tous les sens.
 5. **Temps** : `sim_interval` est décrémenté du minimum de cycles de la table ; pas de `FUSE`, pas de cache DMC, pas de contention de bus ; les instructions FPU utilisent les cycles de la table (mesurés en RTL).
-6. **Outillage** : historique des instructions (`SET CPU HISTORY`), `DEBTAB`, désassemblage de la ligne en cours à l'arrêt.
+6. **Outillage** : fait le 2026-11-30 : `SET CPU HISTORY=n` / `SHOW CPU HISTORY[=n]` (cœur, cycles, PC, registres après l'instruction,
+   instruction lue avant), message d'arrêt avec le cœur, le PC et l'instruction (`sim_vm_fprint_stopped`), `EXAMINE -V` = adresse logique du
+   cœur 0 (MMU traversée sans effet de bord : `m63f09_mmu_peek`, mémoire seulement), `STEP n` compte des instructions (SCP comptait des cycles).
+   Reste : `DEBTAB` (traces par périphérique), choisir le cœur vu par `EXAMINE -V` et par les registres du CPU (toujours le cœur 0).
 7. **Performance** (après la correction fonctionnelle) : accès RAM direct par pointeur (en-tête `static inline`, comme le chemin rapide du VAX), décodage par table de fonctions, indicateur d'événement unique.
 
 ### Décisions ou informations attendues du propriétaire

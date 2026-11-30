@@ -246,6 +246,29 @@ int m63f09_mmu_xlate (const m63f09_core_t *c, uint32 la, int kind, uint32 pos, t
     return 1;
 }
 
+/* Translation for the debugger (examine -v, the disassembly at a stop, the history) : no effect at all on the MMU (no latch of
+   CURRENT_RING, no ageing, no STATUS, no FAULT_ADDR).  The entry may allow reading or executing.  0, or 1 when not mapped. */
+int m63f09_mmu_peek (const m63f09_core_t *c, uint32 la, t_uint64 *pa)
+{
+    const mmu_t *m = M (c);
+    int id = (int) (c - m63f09_cores), i, cur;
+    uint32 tag = la >> 12, p;
+
+    if (!(m->ring & 0x80) || (la & 0xFFFFF000u) == (uint32) (0xFFFD0000u + (uint32) id * 0x1000u)) {
+        *pa = PA_PREFIX | la;
+        return 0;
+    }
+    cur = m->sw <= m->cyc ? (m->ring & 3) : m->cur;
+    for (i = 0; i < NENT; i++) {
+        p = m->pay[cur][i];
+        if (m->bank[cur][i] == tag && (p & ((1u << 24) | (1u << 26)))) {
+            *pa = ((t_uint64) (p & 0xFFFFFF) << 12) | (la & 0xFFF);
+            return 0;
+        }
+    }
+    return 1;
+}
+
 /* Context engine and store ------------------------------------------------------------------------------------------------------- */
 
 static int store_find (uint16 task)
