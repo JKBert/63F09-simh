@@ -31,7 +31,11 @@
    The transmitter is double buffered as on the RTL (measured with a polling program on soc63f09): a byte written while the shifter is free
    enters it half a bit time later (TDRE low until then) ; a byte written while a character is being sent enters it when that character
    ends.  ACIA0 is the console: the bytes sent go to the SCP console, the keyboard is polled to fill the receiver.  ACIA1 is not
-   connected.  The interrupt output is wired to the core: ACIA0 to EIRQ23, ACIA1 to EIRQ22 (SoC.vhd), a level.
+   connected.  ATTACH ACIA0 port, ATTACH ACIA1 port : the line goes to a telnet connection on that TCP port instead (a terminal
+   connects with telnet localhost port ; SHOW ACIAn CONNECTIONS, STATISTICS) ; ACIA0 then leaves the console to SCP (the keys typed
+   at the console go nowhere, Ctrl-E still works), DETACH comes back to the console.  The characters keep the rate of the
+   programmed baud rate in both directions ; a character sent with nobody connected is lost, as on an unplugged line.
+   The interrupt output is wired to the core: ACIA0 to EIRQ23, ACIA1 to EIRQ22 (SoC.vhd), a level.
    Not reproduced: the exact phase of the baud clock (the wait for TDRE after a write is 0 to 1 bit time on the RTL, half a bit here), and the
    absolute time scale, which was not calibrated against the RTL.
 */
@@ -40,9 +44,21 @@
 #include <unistd.h>
 #include <poll.h>
 #include "m63f09_defs.h"
+#include "sim_tmxr.h"
 
 extern DEVICE acia0_dev, acia1_dev;
-extern UNIT acia0_units[2], acia1_unit;
+extern UNIT acia0_units[2], acia1_units[2];
+
+/* One telnet line per ACIA (ATTACH ACIAn port) */
+static TMLN acia_ldsc[2];
+static TMXR acia_desc[2] = { { 1, 0, 0, &acia_ldsc[0] }, { 1, 0, 0, &acia_ldsc[1] } };
+
+static int telnet (int line)
+{
+    UNIT *u = line ? &acia1_units[0] : &acia0_units[0];
+
+    return (u->flags & UNIT_ATT) != 0;
+}
 
 #define ACIA_RDRF   0x01
 #define ACIA_TDRE   0x02
@@ -140,8 +156,8 @@ static int acia_wr (void *ctx, uint32 off, uint8 val)
     return 0;
 }
 
-/* Unit 0 is the transmitter: it moves the data register to the shift register and ends the character.  Unit 1 (ACIA0 only) polls
-   the console keyboard. */
+/* Unit 0 is the transmitter: it moves the data register to the shift register and ends the character.  Unit 1 polls the input :
+   the console keyboard (ACIA0) or the telnet connection (ACIA0 or ACIA1 attached). */
 #define KBD_POLL_CYCLES 200000
 
 static void tx_start (acia_t *a, int line, UNIT *uptr)
@@ -149,14 +165,18 @@ static void tx_start (acia_t *a, int line, UNIT *uptr)
     a->tx_busy = 0;                                     /* the data register is free again */
     a->shifting = 1;
     acia_irq (a);
-    if (line == 0)
+    if (telnet (line)) {
+        tmxr_putc_ln (&acia_ldsc[line], a->txd);       /* lost when nobody is connected */
+        tmxr_poll_tx (&acia_desc[line]);
+    }
+    else if (line == 0)
         sim_putchar (a->txd);
     sim_activate_abs (uptr, 10 * bit_cycles (a));
 }
 
 static t_stat acia_tx_svc (UNIT *uptr)
 {
-    int line = (uptr == &acia1_unit);
+    int line = (uptr == &acia1_units[0]);
     acia_t *a = &acia[line];
 
     if (a->shifting)                                    /* the character has been sent */
@@ -191,22 +211,43 @@ static int stdin_char (void)
 
 static t_stat acia_kbd_svc (UNIT *uptr)
 {
-    acia_t *a = &acia[0];
-    t_stat c = sim_poll_kbd ();
+    int line = (uptr == &acia1_units[1]);
+    acia_t *a = &acia[line];
+    t_stat c = SCPE_OK;
     int32 next = KBD_POLL_CYCLES;
 
-    if (c < SCPE_KFLAG && c != SCPE_STOP && !a->rx_full) {      /* not before the receiver has been read: the pipe waits */
-        int ch = stdin_char ();
+    if (line == 0) {                                    /* the console : always polled (Ctrl-E, SET PS2 CONSOLE) */
+        c = sim_poll_kbd ();
+        if (c < SCPE_KFLAG && c != SCPE_STOP && !a->rx_full && !telnet (0)) {  /* the pipe waits for the receiver */
+            int ch = stdin_char ();
 
-        if (ch >= 0)
-            c = (t_stat) ch | SCPE_KFLAG;
+            if (ch >= 0)
+                c = (t_stat) ch | SCPE_KFLAG;
+        }
+        if (c >= SCPE_KFLAG && m63f09_ps2_console) {   /* SET PS2 CONSOLE : the keys go to the PS/2 keyboard */
+            m63f09_ps2_key ((int) (c & 0xFF));
+            c = SCPE_OK;
+        }
+        if (c >= SCPE_KFLAG && telnet (0))             /* ACIA0 on telnet : the keys of the console go nowhere */
+            c = SCPE_OK;
+        if (c == SCPE_STOP)
+            return c;
     }
-    if (c >= SCPE_KFLAG && m63f09_ps2_console) {       /* SET PS2 CONSOLE : the keys go to the PS/2 keyboard */
-        m63f09_ps2_key ((int) (c & 0xFF));
-        sim_activate (uptr, next);
-        return SCPE_OK;
+    if (telnet (line)) {
+        TMXR *mp = &acia_desc[line];
+
+        if (tmxr_poll_conn (mp) >= 0)
+            acia_ldsc[line].rcve = 1;
+        tmxr_poll_rx (mp);
+        tmxr_poll_tx (mp);
+        if (!a->rx_full) {                              /* a character is taken when the receiver is empty : the others wait */
+            int32 t = tmxr_getc_ln (&acia_ldsc[line]);
+
+            if (t & TMXR_VALID)
+                c = (t_stat) (t & 0xFF) | SCPE_KFLAG;
+        }
     }
-    if (c >= SCPE_KFLAG && m63f09_sleep_event (0x10)) {
+    if (c >= SCPE_KFLAG && m63f09_sleep_event (line ? 0x08 : 0x10)) {
         sim_activate (uptr, next);                      /* SLEEP of mode 2 or 3: the ACIA has no clock, the character is lost */
         return SCPE_OK;
     }
@@ -219,10 +260,26 @@ static t_stat acia_kbd_svc (UNIT *uptr)
         next = 10 * bit_cycles (a);                     /* the next character cannot come before the end of this one */
         if (next < KBD_POLL_CYCLES)
             next = KBD_POLL_CYCLES;
-    } else if (c == SCPE_STOP)
-        return c;
+    }
     sim_activate (uptr, next);
     return SCPE_OK;
+}
+
+static t_stat acia_attach (UNIT *uptr, CONST char *cptr)
+{
+    int line = (uptr == &acia1_units[0]);
+    t_stat r = tmxr_attach (&acia_desc[line], uptr, cptr);
+
+    if (r == SCPE_OK)
+        sim_printf ("ACIA%d: telnet on port %s\n", line, cptr);
+    return r;
+}
+
+static t_stat acia_detach (UNIT *uptr)
+{
+    int line = (uptr == &acia1_units[0]);
+
+    return tmxr_detach (&acia_desc[line], uptr);
 }
 
 static t_stat acia_reset (DEVICE *dptr)
@@ -235,15 +292,30 @@ static t_stat acia_reset (DEVICE *dptr)
     m63f09_irq (M63_LINE_EIRQ + 23 - line, 0);
     m63f09_io_register (line ? 0xFFFFEE004ULL : 0xFFFFEE000ULL, 4, acia_rd, acia_wr, a);
     sim_cancel (&dptr->units[0]);
-    if (line == 0) {
-        sim_cancel (&dptr->units[1]);
-        sim_activate_abs (&dptr->units[1], KBD_POLL_CYCLES);
-    }
+    sim_cancel (&dptr->units[1]);
+    sim_activate_abs (&dptr->units[1], KBD_POLL_CYCLES);
     return SCPE_OK;
 }
 
-UNIT acia0_units[2] = { { UDATA (&acia_tx_svc, 0, 0) }, { UDATA (&acia_kbd_svc, 0, 0) } };
-UNIT acia1_unit = { UDATA (&acia_tx_svc, 0, 0) };
+UNIT acia0_units[2] = { { UDATA (&acia_tx_svc, UNIT_ATTABLE, 0) }, { UDATA (&acia_kbd_svc, 0, 0) } };
+UNIT acia1_units[2] = { { UDATA (&acia_tx_svc, UNIT_ATTABLE, 0) }, { UDATA (&acia_kbd_svc, 0, 0) } };
+
+MTAB acia0_mod[] = {
+    { MTAB_XTD | MTAB_VDV | MTAB_NMO, 1, "CONNECTIONS", NULL, NULL, &tmxr_show_cstat, (void *) &acia_desc[0],
+      "The telnet connection (ATTACH ACIA0 port)" },
+    { MTAB_XTD | MTAB_VDV | MTAB_NMO, 0, "STATISTICS", NULL, NULL, &tmxr_show_cstat, (void *) &acia_desc[0],
+      "Statistics of the telnet connection" },
+    { MTAB_XTD | MTAB_VDV, 0, NULL, "DISCONNECT", &tmxr_dscln, NULL, (void *) &acia_desc[0], "Close the telnet connection" },
+    { 0 }
+};
+MTAB acia1_mod[] = {
+    { MTAB_XTD | MTAB_VDV | MTAB_NMO, 1, "CONNECTIONS", NULL, NULL, &tmxr_show_cstat, (void *) &acia_desc[1],
+      "The telnet connection (ATTACH ACIA1 port)" },
+    { MTAB_XTD | MTAB_VDV | MTAB_NMO, 0, "STATISTICS", NULL, NULL, &tmxr_show_cstat, (void *) &acia_desc[1],
+      "Statistics of the telnet connection" },
+    { MTAB_XTD | MTAB_VDV, 0, NULL, "DISCONNECT", &tmxr_dscln, NULL, (void *) &acia_desc[1], "Close the telnet connection" },
+    { 0 }
+};
 
 REG acia0_reg[] = {
     { HRDATAD (CTRL, acia[0].ctrl, 8, "control register") },
@@ -265,10 +337,12 @@ REG acia1_reg[] = {
 };
 
 DEVICE acia0_dev = {
-    "ACIA0", acia0_units, acia0_reg, NULL, 2, 16, 4, 1, 16, 8,
-    NULL, NULL, &acia_reset, NULL, NULL, NULL, NULL, 0, 0, NULL, NULL, NULL, NULL, NULL, NULL, NULL
+    "ACIA0", acia0_units, acia0_reg, acia0_mod, 2, 16, 4, 1, 16, 8,
+    NULL, NULL, &acia_reset, NULL, &acia_attach, &acia_detach, NULL, DEV_MUX, 0, NULL, NULL, NULL, NULL, &tmxr_attach_help,
+    (void *) &acia_desc[0], NULL
 };
 DEVICE acia1_dev = {
-    "ACIA1", &acia1_unit, acia1_reg, NULL, 1, 16, 4, 1, 16, 8,
-    NULL, NULL, &acia_reset, NULL, NULL, NULL, NULL, 0, 0, NULL, NULL, NULL, NULL, NULL, NULL, NULL
+    "ACIA1", acia1_units, acia1_reg, acia1_mod, 2, 16, 4, 1, 16, 8,
+    NULL, NULL, &acia_reset, NULL, &acia_attach, &acia_detach, NULL, DEV_MUX, 0, NULL, NULL, NULL, NULL, &tmxr_attach_help,
+    (void *) &acia_desc[1], NULL
 };

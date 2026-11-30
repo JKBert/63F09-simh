@@ -400,6 +400,11 @@ répertoires supprimés : les résoudre par `git rm`.
     `i2sloop.s` (rebouclage, WAV, tube) : simulateur seul.
   - **Défaut commun corrigé** : les routines `SHOW` à `MTAB_NMO` de tous les périphériques ajoutés le 2026-11-30 n'écrivaient pas de fin de ligne (SCP n'en ajoute pas pour ces
     modificateurs).
+  - **Terminaux telnet** (2026-11-30) : `ATTACH ACIA0 port` / `ATTACH ACIA1 port` (`sim_tmxr`, une ligne par ACIA, `DEV_MUX`) ; débit
+    programmé gardé dans les deux sens (un caractère reçu seulement quand le récepteur est vide, les autres attendent dans le tampon de
+    la connexion) ; ACIA0 attachée : la console reste à SCP (scrutée pour Ctrl-E et `SET PS2 CONSOLE`, les touches ne vont plus à
+    l'ACIA) ; l'ACIA1 a maintenant une unité de scrutation ; `SHOW ACIAn CONNECTIONS|STATISTICS`, `SET ACIAn DISCONNECT`. Essai
+    `run_telnet.py` (`acia/echo.s`). Un caractère reçu pendant un sommeil de mode 2 ou 3 réveille le SoC et se perd (ACIA1 : bit 3).
   - **Mémoire externe à sa vraie place** (remarque du propriétaire) : `SET CPU EXTMEM=n` la met à `$0:0000:0000` ; `SET CPU EXTBASE=hex` la déplace (les essais, qui
     tournent sans MMU, mettent `F00000000`, là où lit un cœur sans MMU) ; `LOAD -P` charge un ELF à ses adresses physiques au-dessous de 4 Go (programme de la mémoire
     externe que la MMU placera). L'émulateur RTL garde `--ext 0xF00000000:...` par défaut (même commodité d'essai).
