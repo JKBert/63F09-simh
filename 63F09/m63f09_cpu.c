@@ -35,9 +35,11 @@
 
 m63f09_core_t m63f09_cores[M63_MAXCORES];
 
-static uint8  rom_mem[PA_ROM_SIZE];
+uint8 m63f09_rom_mem[PA_ROM_SIZE];                     /* also read directly by m63f09_exec.c (m63f09_fast_rd) */
+#define rom_mem m63f09_rom_mem
 static int    rom_writable;                             /* SET CPU ROMWR: test aid, the 16-bit states only see the ROM */
-static uint8  ram_mem[PA_RAM_SIZE];
+uint8 m63f09_ram_mem[PA_RAM_SIZE];
+#define ram_mem m63f09_ram_mem
 static uint8 *ext_mem = NULL;                           /* external memory (64-bit side), at ext_base */
 static t_uint64 ext_size = 0;
 static t_addr ext_base = 0;                             /* $0:0000:0000, the place of the memory ; SET CPU EXTBASE moves it */
@@ -67,6 +69,8 @@ uint16 m63f09_dis_arch (void)
 /* Physical memory ----------------------------------------------------------------------------------------------- */
 
 t_uint64 m63f09_cpu_hz = 100000000ULL;
+uint32 m63f09_io_count = 0;                             /* accesses that were not to memory (devices, windows of the AMC) */
+static t_uint64 icount = 0;                             /* instructions executed, every core (register ICOUNT) */
 
 #define M63_MAXIO   32
 static struct { t_addr base; uint32 size; m63f09_io_rd_t rd; m63f09_io_wr_t wr; void *ctx; } io_tab[M63_MAXIO];
@@ -122,6 +126,7 @@ int m63f09_read8 (t_addr pa, uint8 *val)
         *val = *p;
         return 0;
     }
+    m63f09_io_count++;                                  /* not memory : the fast loop of sim_instr gives the hand back */
     if ((pa & PA_MASK) < PA_RAM_BASE && m63f09_amc_any && m63f09_amc_byte_side (pa & PA_MASK))
         return m63f09_amc_byte_rd (pa & PA_MASK, val);  /* byte side : the NOR, or $FF (no memory there) */
     k = io_find (pa & PA_MASK);
@@ -139,6 +144,7 @@ int m63f09_write8 (t_addr pa, uint8 val)
         *p = val;
         return 0;
     }
+    m63f09_io_count++;
     if ((pa & PA_MASK) < PA_RAM_BASE && m63f09_amc_any && m63f09_amc_byte_side (pa & PA_MASK))
         return m63f09_amc_byte_wr (pa & PA_MASK, val);  /* byte side : the NOR, or lost (no memory there) */
     k = io_find (pa & PA_MASK);
@@ -254,7 +260,7 @@ static hist_t *hist_begin (const m63f09_core_t *c)
 {
     hist_t *h = &hist[hist_p];
 
-    h->core = (uint8) (c - m63f09_cores);
+    h->core = c->id;
     h->md = c->md;
     h->pc = c->pc;
     h->len = (uint8) m63f09_peek_bytes (c, c->pc, h->ins, M63_MAXINSN);
@@ -428,6 +434,7 @@ static t_stat cpu_reset (DEVICE *dptr)
     rnd = seed;
     for (k = 0; k < M63_MAXCORES; k++) {
         memset (&m63f09_cores[k], 0, sizeof (m63f09_core_t));
+        m63f09_cores[k].id = (uint8) k;
         m63f09_cores[k].cc = CC_I | CC_F;               /* MD = 0: the 6809 state until LDMD */
     }
     /* Reset vector: 16 bits at 0xFFFFFFFE, the core puts 0xFFFF in front.  The loaders fill the ROM before this is called. */
@@ -600,6 +607,7 @@ REG cpu_reg[] = {
     { HRDATAD (F,  m63f09_cores[0].f,  8,  "accumulator F") },
     { HRDATAD (DP, m63f09_cores[0].dp, 8,  "direct page") },
     { HRDATAD (DS, m63f09_cores[0].ds, 16, "direct segment (63F09)") },
+    { DRDATAD (ICOUNT, icount, 64, "instructions executed by every core since the start of the simulator"), REG_RO },
     { HRDATAD (CC, m63f09_cores[0].cc, 8,  "condition codes EFHINZVC") },
     { HRDATAD (MD, m63f09_cores[0].md, 8,  "mode: 01 native, 10 32 bits, 20 FPU") },
     { HRDATAD (IMASK, m63f09_cores[0].imask, 24, "interrupt mask word (MD bits 31-8)") },
@@ -688,7 +696,7 @@ static uint32 rand_below (uint32 n)
 /* The end of an instruction of core c : its time, the time of the system, the history, STEP */
 static t_stat finish (m63f09_core_t *c, int r, int cycles, int32 *steps)
 {
-    int k = (int) (c - m63f09_cores);
+    int k = c->id;
     t_uint64 low;
 
     if (r == STOP_LOOP && m63f09_ncores > 1) {         /* one core spins: the others go on (the stop is decided by sim_instr) */
@@ -698,6 +706,7 @@ static t_stat finish (m63f09_core_t *c, int r, int cycles, int32 *steps)
             cycles = 3;
     } else if (r == 0)
         c->spin = 0;
+    icount++;
     if (hist_pend[k]) {
         c->now += (t_uint64) (cycles > 0 ? cycles : 1);
         hist_end (hist_pend[k], c);                     /* the cycle count after the instruction */
@@ -724,7 +733,7 @@ static t_stat finish (m63f09_core_t *c, int r, int cycles, int32 *steps)
         sim_interval -= (int32) (low - sys_now);
         sys_now = low;
     }
-    if (m63f09_step_core == (int) (c - m63f09_cores)) {
+    if (m63f09_step_core == (int) c->id) {
         m63f09_step_core = -1;
         return SCPE_STEP;
     }
@@ -804,7 +813,7 @@ t_stat sim_instr (void)
             sim_interval -= cycles;
             continue;
         }
-        id = (int) (c - m63f09_cores);
+        id = c->id;
         if (!idle && spinning) {
             reason = STOP_LOOP;
             m63f09_cur = id;
@@ -826,9 +835,36 @@ t_stat sim_instr (void)
             if (!m63f09_co_run (id, c, &r, &cycles))
                 continue;                               /* suspended before a bus access : the scheduler chooses again */
         }
+        else if (nc == 1 && lk < 0 && !hist_n && steps == 0 && m63f09_step_core < 0) {
+            /* Fast loop : this core is the only one that can run, it goes on without the scheduler until an event is due, a
+               breakpoint, a stop, a wait (CWAI, SYNC), or an access to a device (the only way for an instruction to change who
+               can run : the BAC, an interrupt line, a wake-up).  The time of the system is then the time of this core. */
+            for (;;) {
+                uint32 io0 = m63f09_io_count;
+
+                cycles = 1;
+                r = m63f09_step (c, &cycles);
+                if (r || c->wait)
+                    break;
+                icount++;
+                c->spin = 0;
+                c->now += (t_uint64) (cycles > 0 ? cycles : 1);
+                if (c->now > sys_now) {
+                    sim_interval -= (int32) (c->now - sys_now);
+                    sys_now = c->now;
+                }
+                if (sim_interval <= 0 || m63f09_io_count != io0)
+                    goto next;
+                if (sim_brk_summ && sim_brk_test (c->pc, SWMASK ('E'))) {
+                    reason = STOP_IBKPT;
+                    goto next;
+                }
+            }
+        }
         else
             r = m63f09_step (c, &cycles);
         reason = finish (c, r, cycles, &steps);
+    next:;
     }
 
     /* A stop leaves every core between two instructions : the instructions in progress are finished, each as a whole */

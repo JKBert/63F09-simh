@@ -98,7 +98,7 @@ extern UNIT mmu_unit[M63_MAXCORES];
 
 static mmu_t *M (const m63f09_core_t *c)
 {
-    return &mm[c - m63f09_cores];
+    return &mm[c->id];
 }
 
 static int fuse_val (const mmu_t *m, t_uint64 t)
@@ -181,7 +181,7 @@ int m63f09_mmu_xlate (const m63f09_core_t *c, uint32 la, int kind, uint32 pos, t
 {
     mmu_t *m = M (c);
     t_uint64 t = m->cyc + pos;
-    int id = (int) (c - m63f09_cores), i, hits = 0, idx = -1, code;
+    int id = c->id, i, hits = 0, idx = -1, code;
     uint32 tag = la >> 12, p;
 
     if (kind == MMU_VECTOR) {
@@ -251,7 +251,7 @@ int m63f09_mmu_xlate (const m63f09_core_t *c, uint32 la, int kind, uint32 pos, t
 int m63f09_mmu_peek (const m63f09_core_t *c, uint32 la, t_uint64 *pa)
 {
     const mmu_t *m = M (c);
-    int id = (int) (c - m63f09_cores), i, cur;
+    int id = c->id, i, cur;
     uint32 tag = la >> 12, p;
 
     if (!(m->ring & 0x80) || (la & 0xFFFFF000u) == (uint32) (0xFFFD0000u + (uint32) id * 0x1000u)) {

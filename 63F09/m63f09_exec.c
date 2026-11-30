@@ -230,6 +230,8 @@ typedef struct {
     int fic;                                            /* the next byte fetched is the first of the instruction */
     uint32 nf, nd;                                      /* bytes fetched, data accesses made (cycle numbering for FUSE) */
     uint32 nacc;                                        /* bus accesses made (SET CPU INTERLEAVE) */
+    const uint8 *fp;                                    /* fetch : the byte of the ROM or the internal RAM at logical address */
+    uint32 fpc, fend;                                   /* fpc, valid while PC = fpc and fpc /= fend (f8) */
     uint32 total;                                       /* cycles of the instruction, 0 until it is decoded */
     int vecmode;                                        /* the accesses are an interrupt vector fetch */
 } ctx_t;
@@ -267,15 +269,12 @@ static t_addr xl (ctx_t *x, uint32 la, int kind)
 
 /* SET CPU INTERLEAVE=ACCESS or RANDOM : before each byte read or written on the bus, the core gives the hand back to the scheduler
    (m63f09_co.c), which may run another core first.  The state of the instruction kept outside its context is saved meanwhile. */
-static void bus_yield (ctx_t *x)
+static void bus_yield_slow (ctx_t *x)
 {
     uint32 tp;
     int tc, why;
     int32 st;
 
-    x->nacc++;
-    if (!m63f09_interleave || m63f09_co_alone)
-        return;
     tp = trap_pc;
     tc = trap_cause;
     st = m63f09_stall;
@@ -287,12 +286,18 @@ static void bus_yield (ctx_t *x)
     m63f09_why = why;
 }
 
-static uint8 rd8k (ctx_t *x, uint32 la, int kind)
+static inline void bus_yield (ctx_t *x)
+{
+    x->nacc++;
+    if (m63f09_interleave && !m63f09_co_alone)
+        bus_yield_slow (x);
+}
+
+static uint8 rd8k_slow (ctx_t *x, uint32 la, int kind)
 {
     uint8 v = 0xFF;
     t_addr pa;
 
-    bus_yield (x);
     pa = xl (x, la, kind);
 
     if (x->stop == STOP_PF_INT)
@@ -305,18 +310,28 @@ static uint8 rd8k (ctx_t *x, uint32 la, int kind)
     return v;
 }
 
+/* An access with the MMU off to the ROM or the internal RAM : directly (m63f09_fast_rd) ; anything else : the complete path */
+static inline uint8 rd8k (ctx_t *x, uint32 la, int kind)
+{
+    bus_yield (x);
+    if (!x->mm) {
+        const uint8 *p = m63f09_fast_rd (la_to_pa (x, la));
+
+        if (p != NULL)
+            return *p;
+    }
+    return rd8k_slow (x, la, kind);
+}
+
 static uint8 rd8 (ctx_t *x, uint32 la)
 {
     return rd8k (x, la, MMU_READ);
 }
 
-static void wr8 (ctx_t *x, uint32 la, uint8 v)
+static void wr8_slow (ctx_t *x, uint32 la, uint8 v)
 {
     t_addr pa;
 
-    if (x->stop == STOP_PF_INT)
-        return;
-    bus_yield (x);
     pa = xl (x, la, MMU_WRITE);
     if (x->stop == STOP_PF_INT)
         return;
@@ -329,6 +344,22 @@ static void wr8 (ctx_t *x, uint32 la, uint8 v)
             x->badaddr = la;
         }
     }
+}
+
+static inline void wr8 (ctx_t *x, uint32 la, uint8 v)
+{
+    if (x->stop == STOP_PF_INT)
+        return;
+    bus_yield (x);
+    if (!x->mm) {
+        uint8 *p = m63f09_fast_wr (la_to_pa (x, la));
+
+        if (p != NULL) {
+            *p = v;
+            return;
+        }
+    }
+    wr8_slow (x, la, v);
 }
 
 static t_uint64 rdn (ctx_t *x, uint32 la, int n)
@@ -351,12 +382,38 @@ static void wrn (ctx_t *x, uint32 la, int n, t_uint64 v)
         wr8 (x, la + i, (uint8) (v >> (8 * (n - 1 - i))));
 }
 
-static uint8 f8 (ctx_t *x)
+/* A byte of the instruction.  With the MMU off and no interleaving, the bytes that follow in the ROM or the internal RAM are read through a
+   pointer (x->fp), as long as PC is where the pointer is (a jump leaves it unused) : the memory itself is read, a write to the code is seen. */
+static inline uint8 f8 (ctx_t *x)
 {
-    uint8 v = rd8k (x, x->pc, x->fic ? MMU_FETCH_OP : MMU_FETCH);
+    uint8 v;
 
+    if (x->fp != NULL && x->pc == x->fpc && x->fpc != x->fend) {
+        x->nacc++;
+        v = *x->fp++;
+        x->fpc++;
+        x->fic = 0;
+        x->pc = (x->pc + 1) & x->amask;
+        return v;
+    }
+    v = rd8k (x, x->pc, x->fic ? MMU_FETCH_OP : MMU_FETCH);
     x->fic = 0;
+    x->fp = NULL;
+    if (!x->mm && !(m63f09_interleave && !m63f09_co_alone)) {
+        t_addr pa = la_to_pa (x, x->pc);
+        const uint8 *p = m63f09_fast_rd (pa);
 
+        if (p != NULL) {
+            t_uint64 end = (pa >= PA_ROM_BASE) ? PA_ROM_BASE + PA_ROM_SIZE : PA_RAM_BASE + PA_RAM_SIZE;
+            uint32 n = (uint32) (end - pa);             /* bytes from this one to the end of the memory */
+
+            if (!x->wide && n > 0x10000u - (x->pc & 0xFFFFu))
+                n = 0x10000u - (x->pc & 0xFFFFu);       /* a 16-bit PC wraps */
+            x->fp = p + 1;
+            x->fpc = x->pc + 1;
+            x->fend = x->pc + n;
+        }
+    }
     x->pc = (x->pc + 1) & x->amask;
     return v;
 }

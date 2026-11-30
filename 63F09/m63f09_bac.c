@@ -165,7 +165,7 @@ void m63f09_irq (int line, int level)
 /* LOCK / UNLOCK: the other cores do not run while a core holds the lock (sim_instr) */
 void m63f09_bac_lock (const m63f09_core_t *c, int on)
 {
-    int k = (int) (c - m63f09_cores);
+    int k = c->id;
 
     if (on)
         bac.lock = k;

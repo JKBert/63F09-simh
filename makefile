@@ -2403,7 +2403,8 @@ SWTP6800_OPT = -I ${SWTP6800D}
 # 63F09 SoC (this fork only: see CLAUDE.md)
 M63F09D = ${SIMHD}/63F09
 M63F09 = ${M63F09D}/m63f09_cpu.c ${M63F09D}/m63f09_exec.c ${M63F09D}/m63f09_acia.c ${M63F09D}/m63f09_dma.c ${M63F09D}/m63f09_bac.c ${M63F09D}/m63f09_ptm.c ${M63F09D}/m63f09_wdg.c ${M63F09D}/m63f09_pia.c ${M63F09D}/m63f09_amc.c ${M63F09D}/m63f09_spi.c ${M63F09D}/m63f09_twi.c ${M63F09D}/m63f09_ps2.c ${M63F09D}/m63f09_eth.c ${M63F09D}/m63f09_i2s.c ${M63F09D}/m63f09_co.c ${M63F09D}/m63f09_gdb.c ${M63F09D}/m63f09_mmu.c ${M63F09D}/m63f09_sys.c ${M63F09D}/m63f09_dis.c ${M63F09D}/m63f09_fpu.c
-M63F09_OPT = -I ${M63F09D} -DUSE_INT64 -DUSE_ADDR64 ${NETWORK_OPT}
+# -O3 -flto : the accessors of the other files are inlined in the instruction loop (about +25 % ; not with a debug build, -O0)
+M63F09_OPT = -I ${M63F09D} -DUSE_INT64 -DUSE_ADDR64 ${NETWORK_OPT} $(if $(filter -O0,$(CFLAGS_O)),,-O3 -flto)
 
 INTELSYSD = ${SIMHD}/Intel-Systems
 INTELSYSC = ${SIMHD}/Intel-Systems/common

@@ -467,7 +467,15 @@ Mesuré : **43 MIPS** sur une boucle serrée. Programmes GCC exécutés : `gcc-1
    instruction lue avant), message d'arrêt avec le cœur, le PC et l'instruction (`sim_vm_fprint_stopped`), `EXAMINE -V` = adresse logique du
    cœur 0 (MMU traversée sans effet de bord : `m63f09_mmu_peek`, mémoire seulement), `STEP n` compte des instructions (SCP comptait des cycles).
    Reste : `DEBTAB` (traces par périphérique), choisir le cœur vu par `EXAMINE -V` et par les registres du CPU (toujours le cœur 0).
-7. **Performance** (après la correction fonctionnelle) : accès RAM direct par pointeur (en-tête `static inline`, comme le chemin rapide du VAX), décodage par table de fonctions, indicateur d'événement unique.
+7. **Performance** (2026-11-30, mesurée au profileur callgrind ; i9-10900F, un cœur) : boucle simple 15,6 -> **41 MIPS**, code compilé
+   (`tests/bench/bench.c`, `-O2`) environ **33 MIPS** (objectif 43 : le circuit). Fait : (1) accès directs à la ROM et à la RAM interne quand
+   la MMU ne traduit pas (`m63f09_fast_rd`/`m63f09_fast_wr`, `static inline` dans `m63f09_defs.h`) ; (2) `-O3 -flto` pour `m63f09` dans le
+   `makefile` (les accesseurs des autres fichiers sont mis en ligne ; pas en `-O0`) ; (3) boucle rapide de `sim_instr` quand un seul cœur
+   est candidat (sort à un événement dû, un point d'arrêt, un arrêt, une attente, ou un accès à un périphérique : `m63f09_io_count`,
+   compté dans `m63f09_read8`/`m63f09_write8` hors mémoire) ; (4) pointeur de code dans `f8` (lié à l'adresse : un saut le rend inactif) ;
+   (5) numéro de cœur `c->id` (évite une division). Registre `ICOUNT` (instructions exécutées). Reste : l'exécution elle-même (environ
+   200 instructions d'hôte par instruction dans `step_inner`), l'ordonnanceur à plusieurs cœurs actifs, la MMU en service ; le lancement
+   coûte 0,9 s (étalonnage de `sim_get_rom_delay_factor` dans `sim_timer.c`, amont : non touché).
 
 ### Décisions ou informations attendues du propriétaire
 

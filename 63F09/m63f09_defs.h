@@ -45,6 +45,26 @@
 #define PA_MMU_BASE     0xFFFFD0000ULL                  /* MMU0..MMU7 registers, 4 KB each */
 #define PA_RAM_BASE     0xFFFFC0000ULL                  /* internal RAM 61F512, 64 KB */
 #define PA_RAM_SIZE     0x10000
+
+/* The ROM and the internal RAM, read and written directly by the instruction loop when the MMU does not translate (the most common
+   access, ordinary memory with no side effect) : the byte at pa (not above PA_MASK), or NULL for anything else (devices, windows of
+   the AMC, external memory : m63f09_read8 / m63f09_write8).  A write goes directly to the internal RAM only (the ROM is read-only). */
+extern uint8 m63f09_rom_mem[PA_ROM_SIZE];
+extern uint8 m63f09_ram_mem[PA_RAM_SIZE];
+
+static inline uint8 *m63f09_fast_rd (t_uint64 pa)
+{
+    if (pa >= PA_ROM_BASE)
+        return &m63f09_rom_mem[pa - PA_ROM_BASE];
+    if (pa - PA_RAM_BASE < PA_RAM_SIZE)
+        return &m63f09_ram_mem[pa - PA_RAM_BASE];
+    return NULL;
+}
+
+static inline uint8 *m63f09_fast_wr (t_uint64 pa)
+{
+    return (pa - PA_RAM_BASE < PA_RAM_SIZE) ? &m63f09_ram_mem[pa - PA_RAM_BASE] : NULL;
+}
 #define PA_EXT_END      0xFFFFBFFFFULL                  /* external memory below this address */
 #define PA_VECTORS      0xFFFFFFC0ULL                   /* low 32 bits of the interrupt vector table */
 #define PA_RESET_VEC    0xFFFFFFFEULL                   /* reset vector: 16 bits, the CPU adds 0xFFFF in front */
@@ -85,6 +105,7 @@ typedef struct {
     uint8  fpcc;                                        /* bits 7-5 rounding mode (0 RNE 1 RTZ 2 RDN 3 RUP 4 RMM 7 DYN), bits 4-0 NV DZ OF UF NX */
     t_uint64 now;                                       /* cycles of this core (the scheduler of sim_instr runs the core that is behind) */
     uint8  spin;                                        /* the last instruction was a branch to itself (bra *) */
+    uint8  id;                                          /* its number (set at the reset ; c - m63f09_cores costs a division) */
 } m63f09_core_t;
 
 extern m63f09_core_t m63f09_cores[M63_MAXCORES];
@@ -126,6 +147,7 @@ void m63f09_io_register (t_addr base, uint32 size, m63f09_io_rd_t rd, m63f09_io_
 /* Core clock in Hz: SET CPU FREQ=n gives the clock for the divider N = 3 of the BAC (default the 100 MHz of the hardware), the BAC
    divides it by N / 3.  The cycles of sim_interval are cycles of this clock. */
 extern t_uint64 m63f09_cpu_hz;
+extern uint32 m63f09_io_count;                         /* accesses that were not to memory (sim_instr : the fast loop stops) */
 extern t_uint64 m63f09_cpu_hz_base;
 
 /* BAC 63F81 (m63f09_bac.c): number of cores (SET CPU CORES=n, 1..8), the core that executes, routing of the interrupt lines of the
