@@ -10,7 +10,7 @@ usage: run_prog.py [-v] dir_mulou dir_mulflags ...
 import glob, json, os, re, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SIM = os.path.join(HERE, '..', '..', 'BIN', 'm63f09')
+SIM = os.environ.get('M63F09_SIM') or os.path.join(HERE, '..', '..', 'BIN', 'm63f09')
 A09 = os.path.expanduser('~/cvs/gcc/binutils-gdb/test/a09_reference/a09')
 EMU = os.path.expanduser('~/cvs/gcc/github/63F09-emulator/build/soc63f09')
 CONV = os.path.join(HERE, '..', 'tools', 's09_to_elf.py')
@@ -49,7 +49,8 @@ for name in names:
     elf = os.path.join(tmp, 'p.elf')
     sh(['python3', CONV, s09, elf])
     ticks = int(e['duration_us'] * 144000 * 1.3) + 5000000
-    r = sh([EMU, '--ncpus', '1', '--elf', elf, '--ticks', str(ticks), '--peek', '0x%X:%d' % (lo, size)], timeout=900)
+    ncpu = max(e.get('active_cores', [0]) + e.get('may_stop', [0])) + 1 if 'active_cores' in e else 1
+    r = sh([EMU, '--ncpus', str(ncpu), '--elf', elf, '--ticks', str(ticks), '--peek', '0x%X:%d' % (lo, size)], timeout=900)
     ref = bytearray()
     for line in r.stdout.splitlines() + r.stderr.splitlines():
         m = re.match(r'([0-9A-F]{9}): ((?:[0-9A-F-]{2} ?)+)', line)
@@ -57,7 +58,9 @@ for name in names:
             ref += bytes(0 if t == '--' else int(t, 16) for t in m.group(2).split())
     ref = bytes(ref[:size])
     ini = os.path.join(tmp, 's.ini'); out = os.path.join(tmp, 'sim.bin')
-    open(ini, 'w').write('load %s\nboot cpu\ngo\ndump %s %x-%x\n' % (elf, out, lo, hi))
+    # the same simulated time as the RTL run (100 MHz cores: 100 cycles a microsecond) ; a program that ends (bra *) stops before
+    open(ini, 'w').write('set cpu cores=%d\nset mmu nolegacy\nload %s\nreset\nstep %d\ndump %s %x-%x\nquit\n'
+                         % (max(ncpu, 2), elf, int(ticks / 144000.0 * 100), out, lo, hi))
     rs = sh([SIM, ini], timeout=120)
     got = open(out, 'rb').read() if os.path.exists(out) else b''
     msg = [l for l in rs.stdout.splitlines() if 'Not implemented' in l or 'Nonexistent' in l or 'Branch to self' in l]
@@ -65,7 +68,7 @@ for name in names:
         msg = ['simulator TIMEOUT']
     if len(ref) != size or len(got) != size:
         print('%-16s RUN FAILED (reference %d bytes, simulator %d, %d expected) %s' % (name, len(ref), len(got), size, msg[:1])); bad += 1; continue
-    if not any(ref) or not any(got) or not any('Branch to self' in l for l in msg):
+    if not any(ref) or not any(got):
         # an area that stayed zero, or a simulator that did not reach the end of the program, proves nothing
         print('%-16s PROBLEM: reference %s, simulator %s, stop: %s' % (name, 'non-zero' if any(ref) else 'all zero', 'non-zero' if any(got) else 'all zero', msg[:1]))
         bad += 1

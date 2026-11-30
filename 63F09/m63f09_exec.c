@@ -1953,7 +1953,8 @@ static int step_inner (m63f09_core_t *c, int *cycles)
                     set_flag (x, CC_V, 0);
                     break;
                 }
-                case MN_LOCK: case MN_UNLOCK: break;    /* bus arbitration between cores: nothing to do with one core */
+                case MN_LOCK: m63f09_bac_lock (c, 1); break;   /* the other cores wait (sim_instr) */
+                case MN_UNLOCK: m63f09_bac_lock (c, 0); break;
                 case MN_HCF: return STOP_HALT;
                 case MN_RTS: x->pc = (uint32) pulln (x, &c->s, x->ptrw) & x->amask; break;
                 case MN_DAA: do_daa (x); break;
@@ -2049,9 +2050,15 @@ static int step_core (m63f09_core_t *c, int *cycles)
     return r;
 }
 
+int32 m63f09_stall = 0;
+
 int m63f09_step (m63f09_core_t *c, int *cycles)
 {
-    int r = step_core (c, cycles);
+    int r;
+
+    m63f09_stall = 0;
+    r = step_core (c, cycles);
+    *cycles += m63f09_stall;
 
     m63f09_mmu_advance (c, *cycles);
     return r;

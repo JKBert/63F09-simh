@@ -24,7 +24,8 @@
        give it for .data placed after the ROM image), the NOBITS ones are cleared.  The first PT_LOAD of a file linked
        with the m6809soc emulation starts before .text (it maps the ELF headers), so the segments are never loaded as such.
      - anything else: raw binary at the physical address given.  Addresses of an ELF file are the addresses of a core with
-       the MMU off: 0xF followed by the 32-bit address.
+       the MMU off: 0xF followed by the 32-bit address ; with LOAD -P they are physical addresses below 4 GiB ($0:xxxx:xxxx),
+       for a program of the external memory (SET CPU EXTMEM, at $0:0000:0000) that the MMU will map.
 */
 
 #include <stdlib.h>
@@ -36,6 +37,10 @@ extern DEVICE acia0_dev;
 extern DEVICE acia1_dev;
 extern DEVICE dma_dev;
 extern DEVICE mmu_dev;
+extern DEVICE bac_dev;
+extern DEVICE ptm0_dev, ptm1_dev;
+extern DEVICE pia_dev, amc_dev, spi_dev, twi_dev, ps2_dev, eth_dev, i2s_dev;
+extern DEVICE wdg_dev;
 extern REG cpu_reg[];
 uint16 m63f09_dis_arch (void);
 
@@ -50,6 +55,17 @@ DEVICE *sim_devices[] = {
     &acia0_dev,
     &acia1_dev,
     &dma_dev,
+    &bac_dev,
+    &ptm0_dev,
+    &ptm1_dev,
+    &pia_dev,
+    &amc_dev,
+    &spi_dev,
+    &twi_dev,
+    &ps2_dev,
+    &eth_dev,
+    &i2s_dev,
+    &wdg_dev,
     &mmu_dev,
     NULL
 };
@@ -69,14 +85,16 @@ const char *sim_stop_messages[SCPE_BASE] = {
 static uint32 be32 (const uint8 *p) { return ((uint32) p[0] << 24) | ((uint32) p[1] << 16) | ((uint32) p[2] << 8) | p[3]; }
 static uint32 be16 (const uint8 *p) { return ((uint32) p[0] << 8) | p[1]; }
 
+static t_addr load_prefix = PA_PREFIX;                  /* 0 with LOAD -P */
+
 static t_stat put_bytes (uint32 addr, const uint8 *src, uint32 size, int zero)
 {
     uint32 i;
 
     for (i = 0; i < size; i++)
-        if (m63f09_write8_dbg (PA_PREFIX | (uint32) (addr + i), zero ? 0 : src[i])) {
-            sim_printf ("Nonexistent memory at 0x%09llX (use SET CPU EXTMEM=n for external memory)\n",
-                        (unsigned long long) (PA_PREFIX | (uint32) (addr + i)));
+        if (m63f09_write8_dbg (load_prefix | (uint32) (addr + i), zero ? 0 : src[i])) {
+            sim_printf ("Nonexistent memory at 0x%09llX (SET CPU EXTMEM=n and EXTBASE for external memory)\n",
+                        (unsigned long long) (load_prefix | (uint32) (addr + i)));
             return SCPE_NXM;
         }
     return SCPE_OK;
@@ -197,6 +215,7 @@ t_stat sim_load (FILE *fileref, CONST char *cptr, CONST char *fnam, int flag)
         free (buf);
         return SCPE_IOERR;
     }
+    load_prefix = (sim_switches & SWMASK ('P')) ? 0 : PA_PREFIX;
     if (size >= 52 && buf[0] == 0x7f && buf[1] == 'E' && buf[2] == 'L' && buf[3] == 'F')
         r = load_elf (buf, (size_t) size);
     else {

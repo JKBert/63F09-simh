@@ -246,6 +246,10 @@ endif
 ifneq (,$(findstring sel32,${MAKECMDGOALS}))
   NETWORK_USEFUL = true
 endif
+# building the 63F09 SoC : its Ethernet controller can use networking
+ifneq (,$(findstring m63f09,${MAKECMDGOALS}))
+  NETWORK_USEFUL = true
+endif
 # building the PDP-7 needs video support
 ifneq (,$(findstring pdp7,${MAKECMDGOALS}))
   VIDEO_USEFUL = true
@@ -2398,8 +2402,8 @@ SWTP6800_OPT = -I ${SWTP6800D}
 
 # 63F09 SoC (this fork only: see CLAUDE.md)
 M63F09D = ${SIMHD}/63F09
-M63F09 = ${M63F09D}/m63f09_cpu.c ${M63F09D}/m63f09_exec.c ${M63F09D}/m63f09_acia.c ${M63F09D}/m63f09_dma.c ${M63F09D}/m63f09_mmu.c ${M63F09D}/m63f09_sys.c ${M63F09D}/m63f09_dis.c ${M63F09D}/m63f09_fpu.c
-M63F09_OPT = -I ${M63F09D} -DUSE_INT64 -DUSE_ADDR64
+M63F09 = ${M63F09D}/m63f09_cpu.c ${M63F09D}/m63f09_exec.c ${M63F09D}/m63f09_acia.c ${M63F09D}/m63f09_dma.c ${M63F09D}/m63f09_bac.c ${M63F09D}/m63f09_ptm.c ${M63F09D}/m63f09_wdg.c ${M63F09D}/m63f09_pia.c ${M63F09D}/m63f09_amc.c ${M63F09D}/m63f09_spi.c ${M63F09D}/m63f09_twi.c ${M63F09D}/m63f09_ps2.c ${M63F09D}/m63f09_eth.c ${M63F09D}/m63f09_i2s.c ${M63F09D}/m63f09_mmu.c ${M63F09D}/m63f09_sys.c ${M63F09D}/m63f09_dis.c ${M63F09D}/m63f09_fpu.c
+M63F09_OPT = -I ${M63F09D} -DUSE_INT64 -DUSE_ADDR64 ${NETWORK_OPT}
 
 INTELSYSD = ${SIMHD}/Intel-Systems
 INTELSYSC = ${SIMHD}/Intel-Systems/common
@@ -3051,7 +3055,7 @@ $(BIN)swtp6800mp-a2$(EXE) : ${SWTP6800MP-A2} ${SIM} ${BUILD_ROMS}
 
 m63f09 : $(BIN)m63f09$(EXE)
 
-$(BIN)m63f09$(EXE) : ${M63F09} ${SIM} ${BUILD_ROMS}
+$(BIN)m63f09$(EXE) : ${M63F09} ${SIM} ${BUILD_ROMS} $(NETWORK_DEPS)
 	$(MAKEIT) OPTS="$(M63F09_OPT)"
 
 

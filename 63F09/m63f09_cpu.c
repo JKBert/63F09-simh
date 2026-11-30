@@ -38,8 +38,9 @@ m63f09_core_t m63f09_cores[M63_MAXCORES];
 static uint8  rom_mem[PA_ROM_SIZE];
 static int    rom_writable;                             /* SET CPU ROMWR: test aid, the 16-bit states only see the ROM */
 static uint8  ram_mem[PA_RAM_SIZE];
-static uint8 *ext_mem = NULL;                           /* external memory, at 0xF00000000 (what a core sees with the MMU off) */
+static uint8 *ext_mem = NULL;                           /* external memory (64-bit side), at ext_base */
 static t_uint64 ext_size = 0;
+static t_addr ext_base = 0;                             /* $0:0000:0000, the place of the memory ; SET CPU EXTBASE moves it */
 
 /* Architecture used by the disassembler: 0 = the one of the current MD, else an M63_OPCODE_ARCH_* bit */
 static uint16 dis_arch = 0;
@@ -98,9 +99,13 @@ static uint8 *map_byte (t_addr pa, int for_write_dbg, int for_write)
         return (for_write && !for_write_dbg && !rom_writable) ? NULL : &rom_mem[pa - PA_ROM_BASE];
     if (pa >= PA_RAM_BASE && pa < PA_RAM_BASE + PA_RAM_SIZE)
         return &ram_mem[pa - PA_RAM_BASE];
-    if (ext_mem && pa >= PA_PREFIX && pa - PA_PREFIX < ext_size)
-        return &ext_mem[pa - PA_PREFIX];
-    return NULL;                                        /* devices and MMU registers: M1 and after */
+    if (pa < PA_RAM_BASE && m63f09_amc_any && m63f09_amc_byte_side (pa))  /* a byte window of the AMC (m63f09_amc.c) */
+        return for_write_dbg ? m63f09_amc_byte_ptr_dbg (pa) : m63f09_amc_byte_ptr (pa);
+    if (ext_mem && pa >= ext_base && pa - ext_base < ext_size)
+        return &ext_mem[pa - ext_base];
+    if (for_write_dbg && pa < PA_RAM_BASE)              /* loader and DEPOSIT : a memory or the NOR of the byte side, no window */
+        return m63f09_amc_byte_ptr_dbg (pa);
+    return NULL;                                        /* devices and MMU registers */
 }
 
 int m63f09_read8 (t_addr pa, uint8 *val)
@@ -112,6 +117,8 @@ int m63f09_read8 (t_addr pa, uint8 *val)
         *val = *p;
         return 0;
     }
+    if ((pa & PA_MASK) < PA_RAM_BASE && m63f09_amc_any && m63f09_amc_byte_side (pa & PA_MASK))
+        return m63f09_amc_byte_rd (pa & PA_MASK, val);  /* byte side : the NOR, or $FF (no memory there) */
     k = io_find (pa & PA_MASK);
     if (k >= 0 && io_tab[k].rd)
         return io_tab[k].rd (io_tab[k].ctx, (uint32) ((pa & PA_MASK) - io_tab[k].base), val);
@@ -127,6 +134,8 @@ int m63f09_write8 (t_addr pa, uint8 val)
         *p = val;
         return 0;
     }
+    if ((pa & PA_MASK) < PA_RAM_BASE && m63f09_amc_any && m63f09_amc_byte_side (pa & PA_MASK))
+        return m63f09_amc_byte_wr (pa & PA_MASK, val);  /* byte side : the NOR, or lost (no memory there) */
     k = io_find (pa & PA_MASK);
     if (k >= 0 && io_tab[k].wr)
         return io_tab[k].wr (io_tab[k].ctx, (uint32) ((pa & PA_MASK) - io_tab[k].base), val);
@@ -184,7 +193,8 @@ static t_stat cpu_reset (DEVICE *dptr)
     }
     /* Reset vector: 16 bits at 0xFFFFFFFE, the core puts 0xFFFF in front.  The loaders fill the ROM before this is called. */
     vec = ((uint32) rom_mem[PA_RESET_VEC - (PA_ROM_BASE & 0xFFFFFFFFULL)] << 8) | rom_mem[PA_RESET_VEC + 1 - (PA_ROM_BASE & 0xFFFFFFFFULL)];
-    m63f09_cores[0].pc = 0xFFFF0000u | vec;
+    for (k = 0; k < M63_MAXCORES; k++)                  /* every core starts from the same vector (the BAC starts cores 1..7 later) */
+        m63f09_cores[k].pc = 0xFFFF0000u | vec;
     sim_brk_types = sim_brk_dflt = SWMASK ('E');
     return SCPE_OK;
 }
@@ -217,6 +227,8 @@ static t_stat cpu_set_extmem (UNIT *uptr, int32 val, CONST char *cptr, void *des
     mb = get_uint (cptr, 10, 4095, &r);
     if (r != SCPE_OK)
         return r;
+    if (ext_base + ((t_addr) mb << 20) > PA_RAM_BASE)
+        return SCPE_ARG;
     p = (uint8 *) calloc ((size_t) (mb ? mb : 1) << 20, 1);
     if (!p)
         return SCPE_MEM;
@@ -228,7 +240,25 @@ static t_stat cpu_set_extmem (UNIT *uptr, int32 val, CONST char *cptr, void *des
 
 static t_stat cpu_show_extmem (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
 {
-    fprintf (st, "external memory %llu MB at 0x%09llX", (unsigned long long) (ext_size >> 20), (unsigned long long) PA_PREFIX);
+    fprintf (st, "external memory %llu MB at 0x%09llX", (unsigned long long) (ext_size >> 20), (unsigned long long) ext_base);
+    return SCPE_OK;
+}
+
+/* SET CPU EXTBASE=hex : physical address of the external memory ($0:0000:0000 by default ; $F00000000 is where a core with its
+   MMU off reads, a test aid for the programs that run without the MMU) */
+static t_stat cpu_set_extbase (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
+{
+    t_stat r;
+    t_value v;
+
+    if (!cptr)
+        return SCPE_ARG;
+    v = get_uint (cptr, 16, PA_MASK, &r);
+    if (r != SCPE_OK)
+        return r;
+    if ((t_addr) v + (ext_size ? ext_size : 1) > PA_RAM_BASE)
+        return SCPE_ARG;
+    ext_base = (t_addr) v;
     return SCPE_OK;
 }
 
@@ -242,13 +272,48 @@ static t_stat cpu_set_freq (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
     mhz = get_uint (cptr, 10, 1000, &r);
     if (r != SCPE_OK || mhz == 0)
         return SCPE_ARG;
-    m63f09_cpu_hz = (t_uint64) mhz * 1000000ULL;
+    m63f09_cpu_hz_base = (t_uint64) mhz * 1000000ULL;
+    m63f09_bac_apply_speed ();
     return SCPE_OK;
 }
 
 static t_stat cpu_show_freq (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
 {
-    fprintf (st, "core clock %llu MHz (SYSCLK of the peripherals 24 MHz)", (unsigned long long) (m63f09_cpu_hz / 1000000ULL));
+    fprintf (st, "core clock %llu MHz for N = 3, now %.3f MHz (SYSCLK of the peripherals 24 MHz)",
+             (unsigned long long) (m63f09_cpu_hz_base / 1000000ULL), (double) m63f09_cpu_hz / 1e6);
+    return SCPE_OK;
+}
+
+static t_stat cpu_set_cores (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
+{
+    t_stat r;
+    t_value n;
+
+    if (!cptr)
+        return SCPE_ARG;
+    n = get_uint (cptr, 10, M63_MAXCORES, &r);
+    if (r != SCPE_OK || n == 0)
+        return SCPE_ARG;
+    m63f09_ncores = (int) n;
+    return SCPE_OK;
+}
+
+static t_stat cpu_show_cores (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
+{
+    int k;
+
+    fprintf (st, "%d cores", m63f09_ncores);
+    if (val) {
+        for (k = 0; k < m63f09_ncores; k++) {
+            const m63f09_core_t *c = &m63f09_cores[k];
+
+            fprintf (st, "\n  core %d %-7s PC=%08X S=%08X U=%08X X=%08X Y=%08X D=%02X%02X W=%02X%02X CC=%02X MD=%02X%s cycles=%llu", k,
+                     m63f09_bac_started (k) ? "started" : "stopped", c->pc, c->s, c->u, c->x, c->y, c->a, c->b, c->e, c->f, c->cc, c->md,
+                     c->wait == WAIT_CWAI ? " CWAI" : c->wait == WAIT_SYNC ? " SYNC" : "", (unsigned long long) c->now);
+        }
+        if (m63f09_bac_lock_owner () >= 0)
+            fprintf (st, "\n  LOCK held by core %d", m63f09_bac_lock_owner ());
+    }
     return SCPE_OK;
 }
 
@@ -308,12 +373,17 @@ REG cpu_reg[] = {
 
 MTAB cpu_mod[] = {
     { MTAB_XTD | MTAB_VDV | MTAB_NMO | MTAB_SHP, 0, "EXTMEM", "EXTMEM=n", &cpu_set_extmem, &cpu_show_extmem, NULL,
-      "External memory size in MB (0xF00000000)" },
+      "External memory (64-bit side) : size in MB, at EXTBASE ($0:0000:0000 by default)" },
+    { MTAB_XTD | MTAB_VDV | MTAB_NMO, 0, NULL, "EXTBASE", &cpu_set_extbase, NULL, NULL,
+      "EXTBASE=hex : physical address of the external memory (F00000000 : what a core sees with its MMU off, for tests)" },
     { MTAB_XTD | MTAB_VDV | MTAB_NMO | MTAB_SHP, 1, "ROMWR", "ROMWR", &cpu_set_romwr, &cpu_show_romwr, NULL,
       "Make the ROM writable (to test the 16-bit states, which only see the ROM)" },
     { MTAB_XTD | MTAB_VDV | MTAB_NMO, 0, NULL, "NOROMWR", &cpu_set_romwr, NULL, NULL, "ROM read only (default)" },
     { MTAB_XTD | MTAB_VDV | MTAB_NMO | MTAB_SHP, 0, "FREQ", "FREQ=n", &cpu_set_freq, &cpu_show_freq, NULL,
       "Core clock in MHz (default 100): the time base of the peripherals" },
+    { MTAB_XTD | MTAB_VDV | MTAB_VALR, 0, "CORES", "CORES=n", &cpu_set_cores, &cpu_show_cores, NULL,
+      "Number of cores of the SoC, 1 to 8 (default 2, NCPUS of SoC.vhd)" },
+    { MTAB_XTD | MTAB_VDV | MTAB_NMO, 1, "STATE", NULL, NULL, &cpu_show_cores, NULL, "Registers of every core" },
     { MTAB_XTD | MTAB_VDV | MTAB_NMO | MTAB_SHP, 0, "DISASM", "DISASM={AUTO|6809|6309|63F09|63F09HF}", &cpu_set_disasm,
       &cpu_show_disasm, NULL, "CPU state used by examine -m (AUTO: the one of MD)" },
     { 0 }
@@ -328,44 +398,124 @@ DEVICE cpu_dev = {
 
 /* Instruction loop ----------------------------------------------------------------------------------------------- */
 
+/* The cores run interleaved, one instruction at a time: the started core with the smallest cycle count runs next, so every
+   instruction is indivisible (the hardware can give the bus to another core between two bytes of a multibyte access: only LOCK makes
+   that impossible, and it is the only case the simulator reproduces exactly).  While a core holds LOCK, it alone runs.  A core in
+   CWAI/SYNC runs again when an interrupt can wake it; its time then joins the time of the system.  The simulator stops on a branch to
+   itself (bra *, how the test programs end) when every started core spins or waits, and on CWAI/SYNC when no core can ever be woken. */
+
+static t_uint64 sys_now;                                /* time of the system: the cycle count of the core that is the most behind */
+
+static int runnable (m63f09_core_t *c)
+{
+    if (m63f09_sleeping ())
+        return 0;
+    if (c->wait && !m63f09_wake_pending (c))
+        return 0;
+    if (c->now < sys_now)
+        c->now = sys_now;
+    return 1;
+}
+
+static void report_unimpl (m63f09_core_t *c)
+{
+    uint8 buf[M63_MAXINSN];
+    int n;
+
+    for (n = 0; n < M63_MAXINSN; n++)
+        if (m63f09_read8 (fetch_pa (c, c->pc + n), &buf[n]))
+            break;
+    { extern int m63f09_why; sim_printf ("Not implemented or illegal (m63f09_exec.c:%d) at PC=%08X: ", m63f09_why, c->pc); }
+    m63f09_disasm (stdout, c->pc, buf, n, m63f09_arch_of_md (c->md), (c->md & MD_32) != 0);
+    sim_printf ("\n");
+}
+
 t_stat sim_instr (void)
 {
-    m63f09_core_t *c = &m63f09_cores[0];
     t_stat reason = SCPE_OK;
 
     while (reason == SCPE_OK) {
-        int cycles = 1, r;
+        m63f09_core_t *c = NULL;
+        int cycles = 1, r, k, lk, idle = 1, spinning = 1;
+        t_uint64 low;
 
-        if (sim_interval <= 0 && (reason = sim_process_event ()) != SCPE_OK)
-            break;
-        if (sim_brk_summ && sim_brk_test (c->pc, SWMASK ('E'))) {
-            reason = STOP_IBKPT;
-            break;
+        if (sim_interval <= 0) {
+            /* sim_process_event with a negative interval (an instruction of several cycles went past the event) advances sim_time to the
+               next event even when it is not due (catch-up of scp.c): the overshoot is taken from the interval that follows instead */
+            int32 debt = -sim_interval;
+
+            sim_interval = 0;
+            reason = sim_process_event ();
+            sim_interval -= debt;
+            if (reason != SCPE_OK)
+                break;
         }
-        r = m63f09_step (c, &cycles);
-        if (r) {
-            if (r == STOP_UNIMPL) {
-                uint8 buf[M63_MAXINSN];
-                int n;
+        lk = m63f09_bac_lock_owner ();
+        if (lk >= 0 && m63f09_bac_started (lk)) {
+            c = &m63f09_cores[lk];
+            if (!runnable (c))
+                c = NULL;
+        } else
+            for (k = 0; k < m63f09_ncores; k++) {
+                m63f09_core_t *d = &m63f09_cores[k];
 
-                for (n = 0; n < M63_MAXINSN; n++)
-                    if (m63f09_read8 (fetch_pa (c, c->pc + n), &buf[n]))
-                        break;
-                { extern int m63f09_why; sim_printf ("Not implemented or illegal (m63f09_exec.c:%d) at PC=%08X: ", m63f09_why, c->pc); }
-                m63f09_disasm (stdout, c->pc, buf, n, m63f09_arch_of_md (c->md), (c->md & MD_32) != 0);
-                sim_printf ("\n");
+                if (!m63f09_bac_started (k) || !runnable (d))
+                    continue;
+                idle = 0;
+                if (!d->spin)
+                    spinning = 0;
+                if (!c || d->now < c->now)
+                    c = d;
             }
-            reason = r;
-            break;
-        }
-        if (c->wait && !m63f09_wake_pending (c)) {           /* CWAI/SYNC: time passes until a device raises a line */
+        if (!c) {                                       /* every started core waits: time passes until a device raises a line */
+            m63f09_sleep_idle ();                       /* or the SoC sleeps (SLEEP_MODE of the BAC) */
             if (sim_clock_queue == QUEUE_LIST_END) {
                 reason = STOP_WAIT;
                 break;
             }
             cycles = sim_interval > 0 ? sim_interval : 1;
+            sys_now += (t_uint64) cycles;
+            sim_interval -= cycles;
+            continue;
         }
-        sim_interval -= cycles;
+        if (!idle && spinning) {
+            reason = STOP_LOOP;
+            m63f09_cur = (int) (c - m63f09_cores);
+            break;
+        }
+        m63f09_cur = (int) (c - m63f09_cores);
+        if (sim_brk_summ && sim_brk_test (c->pc, SWMASK ('E'))) {
+            reason = STOP_IBKPT;
+            break;
+        }
+        r = m63f09_step (c, &cycles);
+        if (r == STOP_LOOP && m63f09_ncores > 1) {     /* one core spins: the others go on (the stop is decided above) */
+            c->spin = 1;
+            r = 0;
+            if (cycles < 1)
+                cycles = 3;
+        } else if (r == 0)
+            c->spin = 0;
+        if (r) {
+            if (r == STOP_UNIMPL)
+                report_unimpl (c);
+            reason = r;
+            break;
+        }
+        if (c->wait && !m63f09_wake_pending (c) && cycles < 1)
+            cycles = 1;
+        c->now += (t_uint64) (cycles > 0 ? cycles : 1);
+        low = c->now;                                   /* the new time of the system */
+        for (k = 0; k < m63f09_ncores; k++) {
+            m63f09_core_t *d = &m63f09_cores[k];
+
+            if (m63f09_bac_started (k) && !(d->wait && !m63f09_wake_pending (d)) && d->now < low)
+                low = d->now;
+        }
+        if (low > sys_now) {
+            sim_interval -= (int32) (low - sys_now);
+            sys_now = low;
+        }
     }
     return reason;
 }

@@ -171,7 +171,7 @@ def build(asm):
 
 def run_simh(tmp, elf):
     out = os.path.join(tmp, 'simh.bin')
-    open(os.path.join(tmp, 's.ini'), 'w').write('set cpu extmem=1\nload %s\nreset\ngo\ndump %s %X-%X\n' % (elf, out, RESULT, RESULT + NRES - 1))
+    open(os.path.join(tmp, 's.ini'), 'w').write('set cpu extbase=F00000000\nset cpu extmem=1\nset mmu legacy\nload %s\nreset\ngo\ndump %s %X-%X\n' % (elf, out, RESULT, RESULT + NRES - 1))
     subprocess.run([SIM, os.path.join(tmp, 's.ini')], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=120)
     return open(out, 'rb').read() if os.path.exists(out) else None
 

@@ -89,7 +89,7 @@ static void acia_irq (const acia_t *a)
 {
     int line = (a == &acia[1]);
 
-    m63f09_set_line (&m63f09_cores[0], M63_LINE_EIRQ + 23 - line, (acia_status (a) & ACIA_IRQ) != 0);
+    m63f09_irq (M63_LINE_EIRQ + 23 - line, (acia_status (a) & ACIA_IRQ) != 0);
 }
 
 static int acia_rd (void *ctx, uint32 off, uint8 *val)
@@ -201,6 +201,15 @@ static t_stat acia_kbd_svc (UNIT *uptr)
         if (ch >= 0)
             c = (t_stat) ch | SCPE_KFLAG;
     }
+    if (c >= SCPE_KFLAG && m63f09_ps2_console) {       /* SET PS2 CONSOLE : the keys go to the PS/2 keyboard */
+        m63f09_ps2_key ((int) (c & 0xFF));
+        sim_activate (uptr, next);
+        return SCPE_OK;
+    }
+    if (c >= SCPE_KFLAG && m63f09_sleep_event (0x10)) {
+        sim_activate (uptr, next);                      /* SLEEP of mode 2 or 3: the ACIA has no clock, the character is lost */
+        return SCPE_OK;
+    }
     if (c >= SCPE_KFLAG) {
         if (a->rx_full)
             a->overrun = 1;
@@ -223,7 +232,7 @@ static t_stat acia_reset (DEVICE *dptr)
 
     memset (a, 0, sizeof (*a));
     a->div = 0xFFFF;
-    m63f09_set_line (&m63f09_cores[0], M63_LINE_EIRQ + 23 - line, 0);
+    m63f09_irq (M63_LINE_EIRQ + 23 - line, 0);
     m63f09_io_register (line ? 0xFFFFEE004ULL : 0xFFFFEE000ULL, 4, acia_rd, acia_wr, a);
     sim_cancel (&dptr->units[0]);
     if (line == 0) {

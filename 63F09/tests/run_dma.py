@@ -124,7 +124,7 @@ def run(name, asm, ini_extra=()):
     elf = os.path.join(tmp, 'p.elf')
     subprocess.run(['python3', CONV, os.path.join(tmp, 'p.s09'), elf], capture_output=True)
     o1, o2 = os.path.join(tmp, 'res.bin'), os.path.join(tmp, 'ext.bin')
-    ini = ['set cpu extmem=4', 'load %s' % elf, 'reset'] + list(ini_extra) + [
+    ini = ['set cpu extbase=F00000000', 'set cpu extmem=4', 'load %s' % elf, 'reset'] + list(ini_extra) + [
         'go', 'dump %s FFFFC0100-FFFFC0108' % o1, 'dump %s F00000000-F00003FFF' % o2]
     open(os.path.join(tmp, 's.ini'), 'w').write('\n'.join(ini) + '\n')
     rs = subprocess.run([SIM, os.path.join(tmp, 's.ini')], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=120)

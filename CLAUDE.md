@@ -310,7 +310,7 @@ répertoires supprimés : les résoudre par `git rm`.
   chaînage invalide), modes d'adresse incrément/décrément/fixe, blocs de 512 octets en tourniquet (mode rafale : tout d'un coup), chaînage par registres d'ombre, ABORT (cause 6), RESET, acquittement par la lecture de STATE :
   ceux du VHDL. **Écarts voulus** : copie octet par octet (le RTL déplace des mots de 64 bits avec masque : même résultat sauf recouvrement à moins de 8 octets en incrément/incrément, que le RTL laisse indéfini) ; pas de
   cache donc pas de messages `INV_*` ; durée d'un bloc estimée, non mesurée ; seule la mémoire externe répond (ROM, RAM interne, périphériques : erreur de bus, cause 5). La sortie d'interruption est EIRQ15 (vecteur `$FFFFFFDE`, défaut du modèle) :
-  `DEPOSIT DMA IRQLINE n` la déplace sur la ligne EIRQn du cœur 0 (255 = aucune). Le côté maître du DMA n'est pas encore relié au bus de 64 bits dans `SoC.vhd` : le circuit répond à chaque requête par une erreur de bus (cause 5), le simulateur déplace les données. `63F09/tests/run_dma.py` : 19 / 19 (copies alignée, non alignée, décrément, fixe, rafale, causes 1 2 3 5 7, abandon,
+  `DEPOSIT DMA IRQLINE n` la déplace sur la ligne EIRQn du cœur 0 (255 = aucune). Le côté maître du DMA est relié au bus de 64 bits depuis l'installation du 2026-11-30 (avant : erreur de bus à chaque requête). `63F09/tests/run_dma.py` : 19 / 19 (copies alignée, non alignée, décrément, fixe, rafale, causes 1 2 3 5 7, abandon,
   deux canaux, chaînage valide et invalide, interruption acquittée par la lecture), contrôle négatif vérifié ; sans référence RTL (le banc `soc63f09` n'a pas encore le DMA).
 - **2026-11-17 : MMU 63F29** (`m63f09_mmu.c`, périphérique `MMU`, une par cœur) : modèle fonctionnel de `63F29.vhd` (les commentaires de l'architecture sont la spécification). 4 anneaux de 64 entrées (étiquette = page logique,
   charge utile : 27 toujours mappée, 26 X, 25 W, 24 R, 23-0 page physique), registres à `$FFFD0000 + $1000 x cœur` (RING, FUSE, STATUS, MAXRING, TAG_STAGING, nombre d'entrées, flux plat des étiquettes `$100`, âges `$600`, charges
@@ -334,6 +334,68 @@ répertoires supprimés : les résoudre par `git rm`.
   `mmuU1` (pile mappée sur une page de ROM : `set cpu romwr`), le temps d'un CWAI/SYNC dans le compte de FUSE ; un NMI relâché pendant FUSE n'est pas perdu (la ligne est mémorisée).
 - **2026-11-18 : `FAULT_ADDR` (MMU, base+8..11)** : registre en lecture seule de 32 bits, l'adresse logique de l'octet qui a échoué, chargé au même événement que STATUS(5:0) (`m->faddr = la` dans `m63f09_mmu_xlate`, registre `FAULTADDR0`) ; `INDIRECTIONS` passe de base+8 à base+12, réservé à partir de base+13. Même changement dans `63F29.vhd` (rtl/, non commité). Test `run_mmu.py pf` : les trois fautes (lecture non mappée `$00005000`, écriture refusée `$00006000`, exécution refusée `$00007000`) et `INDIRECTIONS` en +12 ; SIMH et l'émulateur RTL régénéré donnent les mêmes octets (`run_mmu.py --rtl`, variable `SOC63F09` pour désigner l'émulateur à utiliser) ; l'ancien émulateur donne la différence attendue.
 - **2026-11-19 : indexé à échelle `R*n,B`** (63F09 seul ; `m63f09_exec.c` `indexed_ea`, case `0x0f`, et `m63f09_dis.c` `print_indexed`) : postoctet `%1RR01111` suivi d'un octet `S I sss rrr` (S signé, I indirect, échelle 1/2/4/8/16, registre A B E F D W Q V ; disposition de `INDEXED_POSTBYTE_STATE` du prototype VHDL, voir `binutils-gdb/CLAUDE.md` révision 85). `[n]` (bit I à 1) est inchangé ; hors 63F09 ou échelle 5-7 : TRAP. La base n'est pas modifiée. Désassembleur : même syntaxe que binutils (`D*4,X`, `D(U)*16,U`, `[V*8,S]`). **Validé** : `63F09/tests/run_idx.py` (génère 1985 cas par `tests/idx/gen_idx.py`, programme `idx/idx_main.c` qui compare sur la cible) : `OK 000007C1 checks, 00000000` sur le simulateur ET sur `soc63f09` régénéré depuis le prototype (variable `EMU`) ; octet d'échelle invalide : TRAP vectoré ; `check_dis.py` : `vq_index.s` identique à `objdump` (seul `pseudo_data.s` diffère, comme avant). Non commité.
+- **2026-11-30 : SoC complet**, chaque ajout comparé à l'émulateur RTL de l'arbre privé `amc_win_20261129` (`soc63f09.win9`) :
+  - **SMP et BAC** (`m63f09_bac.c`) : 1 à 8 cœurs (`SET CPU CORES=n`, 2 par défaut, `SHOW CPU STATE`), entrelacement instruction par instruction (le cœur démarré le moins avancé), `LOCK`/`UNLOCK` (seul le détenteur tourne), registres 0 à 31
+    (configuration, cœur courant, masques d'affectation, information, vitesse), routage des lignes à l'activation (premier cœur démarré autorisé après le dernier servi). `run_smp.py` : compteur sous `LOCK` `$07D0`, sans `$03E9`, registres,
+    routage d'EIRQ23, chien de garde : identiques au RTL.
+  - **Défaut de SCP contourné** (`sim_instr`) : avec `sim_interval < 0` à l'appel de `sim_process_event`, `scp.c` avance le temps jusqu'à l'événement suivant même s'il n'est pas échu ; la dette est maintenant reportée sur l'intervalle suivant.
+  - **PTM 63F40** (`m63f09_ptm.c`, PTM0 `$FFFED000` EIRQ21, PTM1 `+8` EIRQ20) : `run_ptm.py` 16 valeurs identiques au RTL à 1 près. Défaut du VHDL trouvé (RELOAD et remise à zéro logicielle forçaient la bascule `SET_IRQ`), **corrigé dans `rtl/63F40.vhd`** ; le simulateur suit le comportement corrigé.
+  - **Chien de garde 63F46** (`m63f09_wdg.c`, `$FFFE9000`) : remise à zéro du SoC, RAM conservée, `ACT` à 1 après ; identique au RTL.
+  - **Moteur et magasin de contextes** (`m63f09_mmu.c`) : commandes de `CTX_CMD`, `CTX_STATUS`, recherche en arrière-plan, `SPILL`/`FILL` par le canal de contextes du DMA (image de 512 octets gros-boutiste), 256 emplacements
+    (`SET MMU SLOTS=n`) ; `run_ctxeng.py` : 32 octets d'état et l'image identiques au RTL. Carte : registres `PAYLOAD` `$010`-`$01F` toujours ; fenêtres `$100`-`$FFF` (`LEGACY_WINDOWS`) **présentes par défaut** (`SET MMU LEGACY`,
+    le manuel crée les entrées par elles) ; `SET MMU NOLEGACY` donne la MMU synthétisée sans fenêtres (utilisé par `run_ctxeng.py` et `run_prog.py`).
+  - **SLEEP** (BAC, registres base+32 à +43 acceptés par le propriétaire, `TDIV` en bit 7 de `WAKE_MASK`) : modes 1 à 3, figement des périphériques en modes 2-3, reverrouillage (`SET BAC RELOCK=us`), sources du masque,
+    broches par `SET BAC ASSERT=` / `RELEASE=` ; `run_sleep.py [--rtl]` (`sleep.s`, `sleep2.s`, `sync.s`). Le VHDL est écrit et installé dans `rtl/` (`binutils-gdb/CLAUDE.md` révision 108) ; SIMH et RTL concordent.
+  - **PIA 63F21** (`m63f09_pia.c`, un périphérique `PIA` à cinq unités, `$FFFEF000 + 2n`, EIRQ19-16 et EIRQ8) : registres, drapeaux de `C1`/`C2`, interruption,
+    modes de `C2` (sortie, dialogue ; l'impulsion du mode 101 est comptée, `C2` reste à 1) ; broches par `SET PIAn PINS=`/`C1=`/`C2=`. `run_pia.py --rtl` : 13 valeurs
+    identiques au RTL, `C1`/`C2` pilotés par `--pins` en suivant la phase affichée sur `PA3`-`PA0`.
+  - **Page de contrôle de l'AMC** (`m63f09_amc.c`, `$FFFE1000`) : quatre fenêtres, copies d'ombre, `LINK_STATUS`/`LINK_CTRL` (`LINK_EN` reste à 0) ; aiguillage des accès
+    externes (`map_byte`, `m63f09_read8`/`write8` de `m63f09_cpu.c`, donc aussi le DMA) : fenêtre octet vers les mémoires `SET AMC EXT8=BASE:SIZE`, sans mémoire `$FF` et
+    écriture perdue (comme le RTL) ; fenêtre `W64` ou hors fenêtre vers `EXTMEM`. `run_amc.py --rtl` : 17 octets identiques. Non modélisés : `ATT`, `B8`, le temps.
+  - **NOR du côté octet** (`m63f09_amc.c`, une seule, `SET AMC NOR=BASE:SIZE`, `NORFILE=`, `NORPROG=`, `NORERASE=`) : modèle de l'émulateur (`src/soc/nor.c`, `--nor`) :
+    commandes AMD, CFI, identification, programmation (n'efface aucun bit), effacement de secteur et de la puce, état `DQ7`/`DQ6`/`DQ3` pendant une opération, fichier relu
+    et réécrit ; temps = celui du système. `run_nor.py --rtl` (programme C `tests/nor/nor.c`, celui de `amc_win_20261129/test`) : 9 contrôles, mêmes verdicts que le RTL,
+    signature présente dans le fichier.
+  - **SPI 63F52 et ses esclaves** (`m63f09_spi.c`, `$FFFEC000`, EIRQ13) : maître seulement (le mode esclave ne fait rien : il faut un maître extérieur) ; diviseur, double
+    tampon d'émission (un octet en attente est remplacé), octet reçu pendant que `DR` est levé (gardé, `DR` remonte), interruption ; durée d'un octet `(16 + CPHA) x (D + 1) + 2`
+    périodes de `PERCLK`. Esclaves sur des lignes `SS` **provisoires** (`SET SPI MRAM=1`, `RTC=2`, `ECHO=none`, la carte n'existe pas) : esclave d'essai de l'émulateur
+    (`--spi-slave`), **MRAM MR25H256A** (commandes, `WEL`, `BP`, `SRWD`/`WP`, sommeil, retour à 0 en haut de la mémoire, `MRAMFILE`), **RTC RX4111CE** (mode + adresse sur le premier
+    octet, banques 1-7, calendrier BCD 2000-2099, semaine en un bit par jour, `STOP`, `VLF`, 64 octets de RAM). **Horloge réelle** (demande du propriétaire : une heure du
+    simulateur = une heure réelle) : heure locale de l'hôte lue à chaque accès (avec sa fraction de seconde), décalée de l'heure écrite par le programme ou posée par
+    `RTCTIME=AAMMJJhhmmss` / `RTCLOST` (repart du 2000-01-01, `VLF` = 1) ; par défaut la date et l'heure du jour.
+    Non modélisés pour la RTC : alarme, minuterie, interruption de mise à jour, `/INT`, horodatages, `FOUT`. **La broche `CE` de la RX4111CE est active au niveau haut** : le modèle
+    la sélectionne par sa ligne `SS` à 0 (inverseur supposé sur la carte). `run_spi.py --rtl` : moteur identique au RTL sauf l'octet 5, **défaut probable du RTL** : la lecture de
+    l'octet de poids faible du diviseur (`DIV` = 1, `+1`) rend le registre d'état (`$40`) au lieu de l'octet, car `63F52.vhd` remet `DIV` à 0 à la chute de `E` de cette lecture et
+    le multiplexeur de lecture change à ce front (même famille que le FIFO de l'ACIA corrigé le 2026-11-21 ; signalé au propriétaire, `rtl/` non modifié) ; MRAM et RTC
+    contrôlées par le simulateur seul (l'émulateur n'en a pas de modèle).
+    **Défaut corrigé dans `rtl/63F52.vhd` le 2026-11-30** (demande du propriétaire) : le multiplexeur de lecture garde la vue du diviseur jusqu'à la montée de `E` qui suit la lecture
+    (`DIVRD_TOG`/`DIVRD_SEEN`) ; émulateur régénéré : `run_spi.py --rtl` identique, octet 5 compris.
+  - **TWI 63F54** (`m63f09_twi.c`, `$FFFEB000`, EIRQ12) : moteur modélisé commande par commande, au niveau des octets du bus (`START`, octet suivant, `START` répété,
+    `STOP` seul, `MACK` qui tient l'horloge jusqu'à la lecture, 10 bits, `AERR` et `STOP` automatique, `RST`) ; durées par phases de `D + 1` périodes de `PERCLK`.
+    EEPROM I2C de l'émulateur (`--twi-eeprom`) : `SET TWI EEPROM=hh|NONE`, `EEPROMPAGE=`, `EEPROMWR=`, `EEPROMFILE=`. `run_twi.py --rtl` : `twi.s` (17 octets) et
+    `twi10.s` (10 bits) identiques au RTL. Non modélisés : l'étirement d'horloge par un esclave, l'arbitrage, les codes d'état fins pendant un octet.
+  - **PS/2 63F20** (`m63f09_ps2.c`, `$FFFE2000`, EIRQ10) : deux voies (FIFO de 16), trame de 880 us par octet du périphérique, envoi vers le périphérique
+    200 us + 880 us, `TXERR` après 21,8 ms sans périphérique ; clavier (jeu 2, US) et souris qui répondent à leurs commandes et se taisent tant que `EN` = 0.
+    `SET PS2 KEYBOARD|NOKEYBOARD|MOUSE[=dx:dy:b]|NOMOUSE|CONSOLE|NOCONSOLE|KEYS=texte|KBBYTES=hh:hh`. `run_ps2.py --rtl` : `ps2.s` (sans périphérique) identique au
+    RTL **après une attente ajoutée après `CLR`** (dans le RTL la remise à zéro traverse vers `SYSCLK` et revient : la lecture qui suit immédiatement voit encore
+    l'ancien état ; écart de délai, pas de fonction) ; `ps2dev.s` (commandes, touches injectées par le script à des points d'arrêt, paquet de souris) : simulateur seul.
+  - **Ethernet 63F62** (`m63f09_eth.c`, `$FFFE0000`, 64 adresses, EIRQ9) : registres, tampons (32 Ko et 128 descripteurs en réception, 8 Ko et 16 en émission), filtre,
+    compteurs saturants, registre de maintien des valeurs de 16 bits, `RESET`, PHY de l'émulateur (registres `$3100`, `$786D`, `$2000`, `$A140`, toute adresse,
+    25,8 us par accès) ; une trame occupe la ligne (8 + max(L, 60) + 4 + 12) x 80 ns (x 10 avec `SPEED10`). Derrière le PHY : rien, `SET ETH LOOP`, ou
+    `ATTACH ETH nat:` (`sim_ether`, slirp ; le `makefile` met `NETWORK_USEFUL` pour `m63f09`). `run_eth.py --rtl` : `eth.s` (66 octets) identique à `soc63f09 --eth-loop` ;
+    `arp.s` : requête ARP vers 10.0.2.2 par le NAT, la réponse revient (64 octets).
+  - **I2S 63F35** (`m63f09_i2s.c`, `$FFFE3000`, EIRQ11) : FIFO de 4096 octets, seuils, `TXUNDER`/`RXOVER`, préchargement de l'échantillon suivant, démarrage et arrêt des
+    horloges en fin de trame ; modèle par tranche de 32 bits (64 BCLK par trame), `F` = `SYSCLK` 24 MHz (`I2S_AUDIO_CLK = false` du SoC) ou `SET I2S AUDIOCLK`. Sorties :
+    `SET I2S PLAY[="commande"]` (tube vers `pacat` par défaut, `{FORMAT}`/`{RATE}` remplacés ; le tube plein freine le simulateur au rythme du son), `ATTACH I2S f.wav`.
+    Entrées : `SET I2S LOOP`, `SET I2S INFILE=`, sinon des zéros. Mode esclave non modélisé. `run_i2s.py --rtl` : `i2s.s` (19 octets, DIV = 0) identique au RTL
+    (attente ajoutée après `CLRERR`, même écart de délai que `CLR` du PS/2) ;
+    `i2sloop.s` (rebouclage, WAV, tube) : simulateur seul.
+  - **Défaut commun corrigé** : les routines `SHOW` à `MTAB_NMO` de tous les périphériques ajoutés le 2026-11-30 n'écrivaient pas de fin de ligne (SCP n'en ajoute pas pour ces
+    modificateurs).
+  - **Mémoire externe à sa vraie place** (remarque du propriétaire) : `SET CPU EXTMEM=n` la met à `$0:0000:0000` ; `SET CPU EXTBASE=hex` la déplace (les essais, qui
+    tournent sans MMU, mettent `F00000000`, là où lit un cœur sans MMU) ; `LOAD -P` charge un ELF à ses adresses physiques au-dessous de 4 Go (programme de la mémoire
+    externe que la MMU placera). L'émulateur RTL garde `--ext 0xF00000000:...` par défaut (même commodité d'essai).
+  - `run_prog.py` (programmes `dir_*` de `regress`) : non comparable, ces programmes tournent en boucle pendant une durée fixe et l'instantané dépend de la vitesse de chaque cœur.
 - Reste à faire de M1 : voir la section suivante.
 
 ## M1 : état et reste à faire (2026-11-11)
@@ -360,6 +422,10 @@ quand le RTL peut les jouer. **M1 est fonctionnellement terminé** : les 546 mn�
 | `run_mmu.py` | MMU : FUSE (0 à 80 cycles), RTI vers un autre anneau, fautes de page rejouées | auto-contrôle, 34 / 34 |
 | `run_mmu_exp.py` | MMU : 13 programmes de `regress/asm` contre leurs `.exp` (modèle Python) | 0 écart |
 | `run_dma.py` | DMA 63F44 : copies (alignée, non alignée, décrément, fixe, rafale), causes d'erreur, abandon, canaux multiples, chaînage, interruption | auto-contrôle, 19 / 19 |
+| `run_smp.py` | BAC et deux cœurs : `LOCK`, registres, routage des interruptions, chien de garde | identiques (`--rtl`) |
+| `run_ptm.py` | PTM 63F40 : registre de transfert, modes, prédiviseur, interruption | 16 / 16 à 1 près (`--rtl`) |
+| `run_ctxeng.py` | moteur et magasin de contextes, `SPILL`/`FILL` | identiques (`--rtl`) |
+| `run_sleep.py` | SLEEP (modes, minuterie, masque, reverrouillage) et `SYNC` après des interruptions masquées | identiques (`--rtl`, `sleep.s` et `sync.s`) |
 
 Mesuré : **43 MIPS** sur une boucle serrée. Programmes GCC exécutés : `gcc-16.2.0/test/soc_hello.c` (`counter = $61`, comme `soc63f09`), `newlib_hello` (`iprintf`), `hello.c` complet (`puts` + `printf`).
 
@@ -370,9 +436,10 @@ Mesuré : **43 MIPS** sur une boucle serrée. Programmes GCC exécutés : `gcc-1
 1. **Non vérifié contre le RTL** : le PC empilé par un `TRAP` d'instruction illégale (la simulation RTL s'arrête dans `ERROR_STATE`) ; la trame `FIRQ`/`IRQ` d'un cœur 16 bits (impossible sur le banc) ; les lignes d'interruption
    (jouables avec `soc63f09 --pins`, socket Unix) ; `SYNC` avec une interruption non masquée (le délai de 3 cycles de la ligne n'est pas modélisé) ; les cas rares de `RMM` pour `FMADD`... en double et
    les conversions `CVTD2S` (les égalités exactes sont traitées pour +, -, *, / et les conversions entières, pas pour les FMA en double) ; `DIVD`/`DIVQ` en mode 16 bits (règle du manuel).
-2. **Périphériques** (ACIA0 : entrée et sortie, interruption de réception câblée sur EIRQ23 ; ACIA1 sur EIRQ22 mais non connectée à la console) : `PTM` (63F40, c'est lui qui donne le temps), `PIA` (63F21), `SPI` (63F52) avec la RTC et la MRAM, `TWI`, `WDG`, et le **BAC (63F81)** : registres, boîte aux lettres, autres cœurs. Le BAC débloque
-   les programmes `dir_*` de `regress` (`run_prog.py` est prêt). Existent aujourd'hui : l'ACIA0 et l'ACIA1, le DMA 63F44 et la MMU 63F29 (une par cœur) ; tout le reste de cette liste manque.
-3. **SMP** (M5). La MMU et `FUSE` sont faits (jalon M3, 2026-11-17).
+2. **Périphériques** : tous présents depuis le 2026-11-30 (ACIA0/1, PTM0/1, PIA0-4, chien de garde, BAC (SMP, SLEEP), DMA, MMU et moteur de contextes, page de l'AMC
+   (fenêtres), NOR du côté octet, SPI (maître) avec la MRAM et la RTC, TWI avec une EEPROM, PS/2, Ethernet, I2S). Manquent : modes esclaves du SPI et de l'I2S ;
+   alarme, minuterie et horodatages de la RTC ; `KEEP_ETH` et l'arrêt de `ETHCLK`/`SYSCLK` pendant les sommeils pour l'Ethernet et l'I2S.
+3. **SMP** : fait (2026-11-30) ; les cœurs s'entrelacent par instruction entière (pas de partage du bus entre deux octets d'un accès).
 4. **Validations manquantes** : arithmétique ordinaire sur `O`, `V`, `Q`, `W` ; formes `,R++`/`,--R` avec les pas 1/2/4/8 sur `LDO`/`STO` ; la pile `PSH`/`PUL` avec `DS`, `V`, `E`, `F` dans tous les sens.
 5. **Temps** : `sim_interval` est décrémenté du minimum de cycles de la table ; pas de `FUSE`, pas de cache DMC, pas de contention de bus ; les instructions FPU utilisent les cycles de la table (mesurés en RTL).
 6. **Outillage** : historique des instructions (`SET CPU HISTORY`), `DEBTAB`, désassemblage de la ligne en cours à l'arrêt.

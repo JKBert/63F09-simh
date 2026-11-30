@@ -124,7 +124,7 @@ static void dma_irq (void)
         if ((dma.ch[c].ctl & CTL_IE) && (dma.ch[c].dend || dma.ch[c].err))
             level = 1;
     if (dma_irqline < 24)
-        m63f09_set_line (&m63f09_cores[0], M63_LINE_EIRQ + dma_irqline, level);
+        m63f09_irq (M63_LINE_EIRQ + dma_irqline, level);
 }
 
 /* One byte on the 64-bit bus: only the external memory answers */
@@ -140,6 +140,21 @@ static int dma_write (t_uint64 pa, uint8 v)
     if (pa >= PA_RAM_BASE)
         return 1;
     return m63f09_write8 ((t_addr) pa, v);
+}
+
+/* Context channel (CTX_BASE / CTX_LIMIT of the control page): an image of len bytes between the context store of the BAC and the memory,
+   for the commands SPILL (to_mem = 1) and FILL of a MMU.  Returns 0, or the cause: 2 the zone is not aligned on 512 or leaves the window
+   (nothing is transferred), 5 bus error (the transfer stops there).  Independent of ENABLE, like the RTL. */
+int m63f09_dma_ctx (int to_mem, t_uint64 addr, uint8 *img, int len)
+{
+    int i;
+
+    if ((addr & 511) || addr < dma.ctx_base || addr + (t_uint64) len > dma.ctx_limit)
+        return 2;
+    for (i = 0; i < len; i++)
+        if (to_mem ? dma_write (addr + i, img[i]) : dma_read (addr + i, &img[i]))
+            return 5;
+    return 0;
 }
 
 /* Validation of the transfer of a channel: returns the cause (0 = valid) */

@@ -35,7 +35,7 @@ for name in tests:
         print('%-8s a09 failed' % name); bad += 1; continue
     subprocess.run(['python3', CONV, os.path.join(tmp, 'p.s09'), os.path.join(tmp, 'p.elf')], capture_output=True)
     o1, o2 = os.path.join(tmp, 'r1.bin'), os.path.join(tmp, 'r4.bin')
-    open(os.path.join(tmp, 's.ini'), 'w').write('set cpu extmem=1\nload %s/p.elf\nreset\ngo\ndump %s FFFFC1000-FFFFC1FFF\ndump %s FFFFC4000-FFFFC43FF\n' % (tmp, o1, o2))
+    open(os.path.join(tmp, 's.ini'), 'w').write('set cpu extbase=F00000000\nset cpu extmem=1\nset mmu legacy\nload %s/p.elf\nreset\ngo\ndump %s FFFFC1000-FFFFC1FFF\ndump %s FFFFC4000-FFFFC43FF\n' % (tmp, o1, o2))
     r = subprocess.run([SIM, os.path.join(tmp, 's.ini')], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=600)
     m1 = open(o1, 'rb').read() if os.path.exists(o1) else b''
     m4 = open(o2, 'rb').read() if os.path.exists(o2) else b''

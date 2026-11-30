@@ -83,6 +83,8 @@ typedef struct {
     uint32 eirq_edge;                                   /* EIRQ falling edges latched (MD_ED) */
     t_uint64 fp[16];                                    /* FPU stack, fp[0] is the top (FP0); a single lives in the low 32 bits */
     uint8  fpcc;                                        /* bits 7-5 rounding mode (0 RNE 1 RTZ 2 RDN 3 RUP 4 RMM 7 DYN), bits 4-0 NV DZ OF UF NX */
+    t_uint64 now;                                       /* cycles of this core (the scheduler of sim_instr runs the core that is behind) */
+    uint8  spin;                                        /* the last instruction was a branch to itself (bra *) */
 } m63f09_core_t;
 
 extern m63f09_core_t m63f09_cores[M63_MAXCORES];
@@ -121,9 +123,42 @@ typedef int (*m63f09_io_rd_t) (void *ctx, uint32 off, uint8 *val);
 typedef int (*m63f09_io_wr_t) (void *ctx, uint32 off, uint8 val);
 void m63f09_io_register (t_addr base, uint32 size, m63f09_io_rd_t rd, m63f09_io_wr_t wr, void *ctx);
 
-/* Core clock in Hz (SET CPU FREQ=n, default the 100 MHz target of the hardware): the cycles of sim_interval are cycles of this clock. */
+/* Core clock in Hz: SET CPU FREQ=n gives the clock for the divider N = 3 of the BAC (default the 100 MHz of the hardware), the BAC
+   divides it by N / 3.  The cycles of sim_interval are cycles of this clock. */
 extern t_uint64 m63f09_cpu_hz;
+extern t_uint64 m63f09_cpu_hz_base;
+
+/* BAC 63F81 (m63f09_bac.c): number of cores (SET CPU CORES=n, 1..8), the core that executes, routing of the interrupt lines of the
+   devices (m63f09_irq: line numbers of m63f09_set_line), started cores, bus lock. */
+extern int m63f09_ncores;
+extern int m63f09_cur;
+void m63f09_irq (int line, int level);
+int m63f09_bac_started (int k);
+void m63f09_bac_lock (const m63f09_core_t *c, int on);
+int m63f09_bac_lock_owner (void);
+void m63f09_bac_apply_speed (void);                    /* after a change of m63f09_cpu_hz_base */
 #define M63_SYSCLK_HZ   24000000ULL                     /* SYSCLK of the peripherals */
+/* PS/2 63F20 (m63f09_ps2.c) : SET PS2 CONSOLE sends the keys of the console to the PS/2 keyboard (scan codes of set 2) */
+extern int m63f09_ps2_console;
+void m63f09_ps2_key (int ch);
+/* AMC 63F42 (m63f09_amc.c): windows of the external bus.  m63f09_amc_any : a window is enabled ; m63f09_amc_byte_side : the
+   external address goes to the byte side ; m63f09_amc_byte_ptr : the byte of a memory of the byte side (SET AMC EXT8), or NULL ;
+   _dbg : also the content of the NOR (loader, DEPOSIT) ; m63f09_amc_byte_rd / _wr : a cycle of the byte side (the NOR answers its
+   commands ; nothing there : $FF, the write is lost), always 0. */
+extern int m63f09_amc_any;
+int m63f09_amc_byte_side (t_addr pa);
+uint8 *m63f09_amc_byte_ptr (t_addr pa);
+uint8 *m63f09_amc_byte_ptr_dbg (t_addr pa);
+int m63f09_amc_byte_rd (t_addr pa, uint8 *val);
+int m63f09_amc_byte_wr (t_addr pa, uint8 val);
+/* SLEEP (m63f09_bac.c): m63f09_ptime is the time of the peripherals (sim_gtime without the sleeps of mode 2 and 3) ; m63f09_sleep_idle
+   is called by sim_instr when no started core can run, returns 1 while the SoC sleeps (the cores do not run) ; m63f09_sleep_event:
+   a wake source that is an event (WK_ACIA0 0x10, WK_ACIA1 0x08, WK_PS2 0x20), returns 1 when the peripherals are frozen. */
+double m63f09_ptime (void);
+int m63f09_sleep_idle (void);
+int m63f09_sleeping (void);
+void m63f09_sleep_check (void);
+int m63f09_sleep_event (uint16 src);
 
 /* FPU arithmetic (m63f09_fpu.c) */
 void m63f09_fpu_exec (int op, int s32, int rm, t_uint64 d1, t_uint64 d2, t_uint64 d3, t_uint64 *res, uint8 *flags);
@@ -160,4 +195,8 @@ int m63f09_mmu_pf_level (const m63f09_core_t *c);
 void m63f09_mmu_pf_begin (const m63f09_core_t *c);
 void m63f09_mmu_pf_done (const m63f09_core_t *c);
 void m63f09_mmu_pf_rti (const m63f09_core_t *c);
+/* Cycles a device adds to the instruction being executed (the context engine holds the core during a command) */
+extern int32 m63f09_stall;
+/* DMA 63F44, context channel (m63f09_dma.c) */
+int m63f09_dma_ctx (int to_mem, t_uint64 addr, uint8 *img, int len);
 
