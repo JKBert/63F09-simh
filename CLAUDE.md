@@ -439,7 +439,15 @@ Mesuré : **43 MIPS** sur une boucle serrée. Programmes GCC exécutés : `gcc-1
 2. **Périphériques** : tous présents depuis le 2026-11-30 (ACIA0/1, PTM0/1, PIA0-4, chien de garde, BAC (SMP, SLEEP), DMA, MMU et moteur de contextes, page de l'AMC
    (fenêtres), NOR du côté octet, SPI (maître) avec la MRAM et la RTC, TWI avec une EEPROM, PS/2, Ethernet, I2S). Manquent : modes esclaves du SPI et de l'I2S ;
    alarme, minuterie et horodatages de la RTC ; `KEEP_ETH` et l'arrêt de `ETHCLK`/`SYSCLK` pendant les sommeils pour l'Ethernet et l'I2S.
-3. **SMP** : fait (2026-11-30) ; les cœurs s'entrelacent par instruction entière (pas de partage du bus entre deux octets d'un accès).
+3. **SMP** : fait (2026-11-30). **Entrelacement par accès au bus** (2026-11-30, demande du propriétaire : voir les défauts d'atomicité et de
+   mutex) : `SET CPU INTERLEAVE=INSTRUCTION` (défaut, entre deux instructions) | `ACCESS` (avant chaque octet lu ou écrit, le cœur le plus en
+   retard continue : ordre du bus, cœurs à quelques cycles l'un de l'autre) | `RANDOM` (tirage, `SET CPU SEED=n`, repris à chaque reset :
+   reproductible). Un contexte par cœur (`m63f09_co.c`, `ucontext`, un seul actif à la fois) ; `bus_yield` dans `rd8k`/`wr8` de
+   `m63f09_exec.c` sauve et restaure `trap_pc`, `trap_cause`, `m63f09_stall`, `m63f09_why` ; à tout arrêt les instructions commencées sont
+   terminées (`m63f09_co_drain`). `run_interleave.py` : `tear.s` (lectures coupées : 114 à 145 sur 2000 sans `LOCK` en `RANDOM`, 0 avec) et
+   `lock.s` (`$07D0` avec `LOCK`, `$047D`/`$0472`/... sans, même graine = même résultat). `ACCESS` ne montre pas les lectures coupées de
+   `tear.s` (déphasage fixe de deux boucles régulières) : c'est `RANDOM` qui explore. Aide aux essais : la variable d'environnement
+   `M63F09_INTERLEAVE=ACCESS` ou `RANDOM[:graine]` donne le mode par défaut (toute la suite a été rejouée ainsi).
 4. **Validations manquantes** : arithmétique ordinaire sur `O`, `V`, `Q`, `W` ; formes `,R++`/`,--R` avec les pas 1/2/4/8 sur `LDO`/`STO` ; la pile `PSH`/`PUL` avec `DS`, `V`, `E`, `F` dans tous les sens.
 5. **Temps** : `sim_interval` est décrémenté du minimum de cycles de la table ; pas de `FUSE`, pas de cache DMC, pas de contention de bus ; les instructions FPU utilisent les cycles de la table (mesurés en RTL).
 6. **Outillage** : fait le 2026-11-30 : `SET CPU HISTORY=n` / `SHOW CPU HISTORY[=n]` (cœur, cycles, PC, registres après l'instruction,

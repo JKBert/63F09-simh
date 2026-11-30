@@ -229,6 +229,7 @@ typedef struct {
     int mm;                                             /* the MMU translates this instruction */
     int fic;                                            /* the next byte fetched is the first of the instruction */
     uint32 nf, nd;                                      /* bytes fetched, data accesses made (cycle numbering for FUSE) */
+    uint32 nacc;                                        /* bus accesses made (SET CPU INTERLEAVE) */
     uint32 total;                                       /* cycles of the instruction, 0 until it is decoded */
     int vecmode;                                        /* the accesses are an interrupt vector fetch */
 } ctx_t;
@@ -264,10 +265,35 @@ static t_addr xl (ctx_t *x, uint32 la, int kind)
     return pa;
 }
 
+/* SET CPU INTERLEAVE=ACCESS or RANDOM : before each byte read or written on the bus, the core gives the hand back to the scheduler
+   (m63f09_co.c), which may run another core first.  The state of the instruction kept outside its context is saved meanwhile. */
+static void bus_yield (ctx_t *x)
+{
+    uint32 tp;
+    int tc, why;
+    int32 st;
+
+    x->nacc++;
+    if (!m63f09_interleave)
+        return;
+    tp = trap_pc;
+    tc = trap_cause;
+    st = m63f09_stall;
+    why = m63f09_why;
+    m63f09_co_yield (x->nacc);
+    trap_pc = tp;
+    trap_cause = tc;
+    m63f09_stall = st;
+    m63f09_why = why;
+}
+
 static uint8 rd8k (ctx_t *x, uint32 la, int kind)
 {
     uint8 v = 0xFF;
-    t_addr pa = xl (x, la, kind);
+    t_addr pa;
+
+    bus_yield (x);
+    pa = xl (x, la, kind);
 
     if (x->stop == STOP_PF_INT)
         return v;
@@ -290,6 +316,7 @@ static void wr8 (ctx_t *x, uint32 la, uint8 v)
 
     if (x->stop == STOP_PF_INT)
         return;
+    bus_yield (x);
     pa = xl (x, la, MMU_WRITE);
     if (x->stop == STOP_PF_INT)
         return;

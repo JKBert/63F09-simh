@@ -201,6 +201,14 @@ int m63f09_mmu_peek (const m63f09_core_t *c, uint32 la, t_uint64 *pa);         /
 int m63f09_peek_bytes (const m63f09_core_t *c, uint32 la, uint8 *buf, int n);
 /* Cycles a device adds to the instruction being executed (the context engine holds the core during a command) */
 extern int32 m63f09_stall;
+/* Interleaving of the cores (m63f09_co.c, SET CPU INTERLEAVE) : 0 between instructions, 1 between the bus accesses by the time of
+   each core, 2 between the bus accesses at random (seeded) */
+extern int m63f09_interleave;
+extern int m63f09_co_drain;
+int m63f09_co_run (int id, m63f09_core_t *c, int *r, int *cycles);
+void m63f09_co_yield (uint32 pos);
+int m63f09_co_busy (int id);
+uint32 m63f09_co_pos (int id);
 /* DMA 63F44, context channel (m63f09_dma.c) */
 int m63f09_dma_ctx (int to_mem, t_uint64 addr, uint8 *img, int len);
 

@@ -42,6 +42,11 @@ static uint8 *ext_mem = NULL;                           /* external memory (64-b
 static t_uint64 ext_size = 0;
 static t_addr ext_base = 0;                             /* $0:0000:0000, the place of the memory ; SET CPU EXTBASE moves it */
 
+/* Interleaving of the cores (SET CPU INTERLEAVE, m63f09_co.c) and its pseudo-random generator (xorshift64*, SET CPU SEED : the
+   generator starts again from the seed at each reset, so a run is reproducible) */
+int m63f09_interleave = 0;
+static t_uint64 seed = 1, rnd = 1;
+
 /* Architecture used by the disassembler: 0 = the one of the current MD, else an M63_OPCODE_ARCH_* bit */
 static uint16 dis_arch = 0;
 
@@ -228,6 +233,9 @@ static hist_t *hist_begin (const m63f09_core_t *c)
     h->md = c->md;
     h->pc = c->pc;
     h->len = (uint8) m63f09_peek_bytes (c, c->pc, h->ins, M63_MAXINSN);
+    if (++hist_p >= hist_n)                             /* the order of the history is the order in which the instructions began */
+        hist_p = 0;
+    hist_count++;
     return h;
 }
 
@@ -236,9 +244,48 @@ static void hist_end (hist_t *h, const m63f09_core_t *c)
     h->cc = c->cc; h->a = c->a; h->b = c->b; h->e = c->e; h->f = c->f; h->dp = c->dp; h->ds = c->ds;
     h->x = c->x; h->y = c->y; h->u = c->u; h->s = c->s; h->v = c->v;
     h->now = c->now;
-    if (++hist_p >= hist_n)
-        hist_p = 0;
-    hist_count++;
+}
+
+static t_stat cpu_set_interleave (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
+{
+    if (cptr == NULL || *cptr == 0)
+        return SCPE_ARG;
+    if (MATCH_CMD (cptr, "INSTRUCTION") == 0)
+        m63f09_interleave = 0;
+    else if (MATCH_CMD (cptr, "ACCESS") == 0)
+        m63f09_interleave = 1;
+    else if (MATCH_CMD (cptr, "RANDOM") == 0)
+        m63f09_interleave = 2;
+    else
+        return sim_messagef (SCPE_ARG, "INTERLEAVE=INSTRUCTION|ACCESS|RANDOM\n");
+    rnd = seed;
+    return SCPE_OK;
+}
+
+static t_stat cpu_show_interleave (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
+{
+    static const char *name[] = { "between instructions", "between bus accesses, by the time of each core",
+                                  "between bus accesses, at random" };
+
+    fprintf (st, "interleave %s", name[m63f09_interleave]);
+    if (m63f09_interleave == 2)
+        fprintf (st, ", seed %" LL_FMT "u", (t_uint64) seed);
+    fputc ('\n', st);
+    return SCPE_OK;
+}
+
+static t_stat cpu_set_seed (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
+{
+    t_stat r;
+    t_value v;
+
+    if (cptr == NULL)
+        return SCPE_ARG;
+    v = get_uint (cptr, 10, 0xFFFFFFFFu, &r);
+    if (r != SCPE_OK || v == 0)
+        return sim_messagef (SCPE_ARG, "SEED=n : 1 to 4294967295\n");
+    seed = rnd = (t_uint64) v;
+    return SCPE_OK;
 }
 
 static t_stat cpu_set_hist (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
@@ -337,6 +384,22 @@ static t_stat cpu_reset (DEVICE *dptr)
     uint32 vec;
 
     sim_vm_fprint_stopped = &cpu_fprint_stopped;
+    {
+        static int first = 1;                           /* test aid : M63F09_INTERLEAVE=ACCESS or RANDOM[:seed] is the default */
+        const char *e = getenv ("M63F09_INTERLEAVE");
+
+        if (first && e != NULL) {
+            if (!strncmp (e, "ACCESS", 6))
+                m63f09_interleave = 1;
+            else if (!strncmp (e, "RANDOM", 6)) {
+                m63f09_interleave = 2;
+                if (e[6] == ':' && atoi (e + 7) > 0)
+                    seed = (t_uint64) atoi (e + 7);
+            }
+        }
+        first = 0;
+    }
+    rnd = seed;
     for (k = 0; k < M63_MAXCORES; k++) {
         memset (&m63f09_cores[k], 0, sizeof (m63f09_core_t));
         m63f09_cores[k].cc = CC_I | CC_F;               /* MD = 0: the 6809 state until LDMD */
@@ -534,6 +597,10 @@ MTAB cpu_mod[] = {
     { MTAB_XTD | MTAB_VDV | MTAB_VALR, 0, "CORES", "CORES=n", &cpu_set_cores, &cpu_show_cores, NULL,
       "Number of cores of the SoC, 1 to 8 (default 2, NCPUS of SoC.vhd)" },
     { MTAB_XTD | MTAB_VDV | MTAB_NMO, 1, "STATE", NULL, NULL, &cpu_show_cores, NULL, "Registers of every core" },
+    { MTAB_XTD | MTAB_VDV | MTAB_NMO | MTAB_SHP, 0, "INTERLEAVE", "INTERLEAVE={INSTRUCTION|ACCESS|RANDOM}", &cpu_set_interleave,
+      &cpu_show_interleave, NULL, "Where the cores interleave : between instructions (default), between bus accesses (by time, or at random)" },
+    { MTAB_XTD | MTAB_VDV | MTAB_NMO, 0, NULL, "SEED", &cpu_set_seed, NULL, NULL,
+      "SEED=n : seed of INTERLEAVE=RANDOM (taken again at each reset)" },
     { MTAB_XTD | MTAB_VDV | MTAB_NMO | MTAB_SHP, 0, "HISTORY", "HISTORY[=n]", &cpu_set_hist, &cpu_show_hist, NULL,
       "SET : keep the last n instructions (0 : off ; without n : clear) ; SHOW [=n] : the last n" },
     { MTAB_XTD | MTAB_VDV | MTAB_NMO | MTAB_SHP, 0, "DISASM", "DISASM={AUTO|6809|6309|63F09|63F09HF}", &cpu_set_disasm,
@@ -582,10 +649,65 @@ static void report_unimpl (m63f09_core_t *c)
     sim_printf ("\n");
 }
 
+static hist_t *hist_pend[M63_MAXCORES];                 /* history entry of the instruction in progress of each core */
+
+static uint32 rand_below (uint32 n)
+{
+    rnd ^= rnd >> 12;
+    rnd ^= rnd << 25;
+    rnd ^= rnd >> 27;
+    return (uint32) (((rnd * 0x2545F4914F6CDD1DULL) >> 32) % n);
+}
+
+/* The end of an instruction of core c : its time, the time of the system, the history, STEP */
+static t_stat finish (m63f09_core_t *c, int r, int cycles, int32 *steps)
+{
+    int k = (int) (c - m63f09_cores);
+    t_uint64 low;
+
+    if (r == STOP_LOOP && m63f09_ncores > 1) {         /* one core spins: the others go on (the stop is decided by sim_instr) */
+        c->spin = 1;
+        r = 0;
+        if (cycles < 1)
+            cycles = 3;
+    } else if (r == 0)
+        c->spin = 0;
+    if (hist_pend[k]) {
+        c->now += (t_uint64) (cycles > 0 ? cycles : 1);
+        hist_end (hist_pend[k], c);                     /* the cycle count after the instruction */
+        c->now -= (t_uint64) (cycles > 0 ? cycles : 1);
+        hist_pend[k] = NULL;
+    }
+    if (r) {
+        m63f09_cur = k;
+        if (r == STOP_UNIMPL)
+            report_unimpl (c);
+        return r;
+    }
+    if (c->wait && !m63f09_wake_pending (c) && cycles < 1)
+        cycles = 1;
+    c->now += (t_uint64) (cycles > 0 ? cycles : 1);
+    low = c->now;                                       /* the new time of the system */
+    for (k = 0; k < m63f09_ncores; k++) {
+        m63f09_core_t *d = &m63f09_cores[k];
+
+        if (m63f09_bac_started (k) && !(d->wait && !m63f09_wake_pending (d)) && d->now < low)
+            low = d->now;
+    }
+    if (low > sys_now) {
+        sim_interval -= (int32) (low - sys_now);
+        sys_now = low;
+    }
+    if (*steps > 0 && --*steps == 0)
+        return SCPE_STEP;
+    return SCPE_OK;
+}
+
 t_stat sim_instr (void)
 {
     t_stat reason = SCPE_OK;
     int32 steps = 0;
+    int k;
 
     /* STEP n counts instructions (of every core), not the time of the clock queue in which SCP would count it (cycles here) ;
        while no core can run, it counts cycles of that time */
@@ -595,9 +717,9 @@ t_stat sim_instr (void)
     }
 
     while (reason == SCPE_OK) {
-        m63f09_core_t *c = NULL;
-        int cycles = 1, r, k, lk, idle = 1, spinning = 1;
-        t_uint64 low;
+        m63f09_core_t *c = NULL, *cand[M63_MAXCORES];
+        int cycles = 1, r = 0, lk, idle = 1, spinning = 1, nc = 0, id;
+        t_uint64 key = 0;
 
         if (sim_interval <= 0) {
             /* sim_process_event with a negative interval (an instruction of several cycles went past the event) advances sim_time to the
@@ -613,20 +735,27 @@ t_stat sim_instr (void)
         lk = m63f09_bac_lock_owner ();
         if (lk >= 0 && m63f09_bac_started (lk)) {
             c = &m63f09_cores[lk];
-            if (!runnable (c))
+            if (!m63f09_co_busy (lk) && !runnable (c))
                 c = NULL;
         } else
             for (k = 0; k < m63f09_ncores; k++) {
                 m63f09_core_t *d = &m63f09_cores[k];
+                t_uint64 t;
 
-                if (!m63f09_bac_started (k) || !runnable (d))
+                if (!m63f09_bac_started (k) || !(m63f09_co_busy (k) || runnable (d)))
                     continue;
                 idle = 0;
                 if (!d->spin)
                     spinning = 0;
-                if (!c || d->now < c->now)
+                cand[nc++] = d;
+                t = d->now + (m63f09_co_busy (k) ? m63f09_co_pos (k) : 0);   /* ACCESS : the place of its next access */
+                if (!c || t < key) {
                     c = d;
+                    key = t;
+                }
             }
+        if (m63f09_interleave == 2 && nc > 1)
+            c = cand[rand_below ((uint32) nc)];
         if (!c) {                                       /* every started core waits: time passes until a device raises a line */
             m63f09_sleep_idle ();                       /* or the SoC sleeps (SLEEP_MODE of the BAC) */
             if (sim_clock_queue == QUEUE_LIST_END) {
@@ -645,55 +774,45 @@ t_stat sim_instr (void)
             sim_interval -= cycles;
             continue;
         }
+        id = (int) (c - m63f09_cores);
         if (!idle && spinning) {
             reason = STOP_LOOP;
-            m63f09_cur = (int) (c - m63f09_cores);
+            m63f09_cur = id;
             break;
         }
-        m63f09_cur = (int) (c - m63f09_cores);
-        if (sim_brk_summ && sim_brk_test (c->pc, SWMASK ('E'))) {
-            reason = STOP_IBKPT;
-            break;
-        }
-        {
-            hist_t *h = hist_n ? hist_begin (c) : NULL;
-
-            r = m63f09_step (c, &cycles);
-            if (h) {
-                c->now += (t_uint64) (cycles > 0 ? cycles : 1);
-                hist_end (h, c);                        /* the cycle count after the instruction */
-                c->now -= (t_uint64) (cycles > 0 ? cycles : 1);
+        m63f09_cur = id;
+        if (!m63f09_co_busy (id)) {                     /* a new instruction */
+            if (sim_brk_summ && sim_brk_test (c->pc, SWMASK ('E'))) {
+                reason = STOP_IBKPT;
+                break;
             }
+            if (hist_n)
+                hist_pend[id] = hist_begin (c);
         }
-        if (r == STOP_LOOP && m63f09_ncores > 1) {     /* one core spins: the others go on (the stop is decided above) */
-            c->spin = 1;
-            r = 0;
-            if (cycles < 1)
-                cycles = 3;
-        } else if (r == 0)
-            c->spin = 0;
-        if (r) {
-            if (r == STOP_UNIMPL)
-                report_unimpl (c);
-            reason = r;
-            break;
+        if (m63f09_interleave) {
+            if (!m63f09_co_run (id, c, &r, &cycles))
+                continue;                               /* suspended before a bus access : the scheduler chooses again */
         }
-        if (c->wait && !m63f09_wake_pending (c) && cycles < 1)
-            cycles = 1;
-        c->now += (t_uint64) (cycles > 0 ? cycles : 1);
-        low = c->now;                                   /* the new time of the system */
-        for (k = 0; k < m63f09_ncores; k++) {
-            m63f09_core_t *d = &m63f09_cores[k];
-
-            if (m63f09_bac_started (k) && !(d->wait && !m63f09_wake_pending (d)) && d->now < low)
-                low = d->now;
-        }
-        if (low > sys_now) {
-            sim_interval -= (int32) (low - sys_now);
-            sys_now = low;
-        }
-        if (steps > 0 && --steps == 0)
-            reason = SCPE_STEP;
+        else
+            r = m63f09_step (c, &cycles);
+        reason = finish (c, r, cycles, &steps);
     }
+
+    /* A stop leaves every core between two instructions : the instructions in progress are finished, each as a whole */
+    m63f09_co_drain = 1;
+    for (k = 0; k < m63f09_ncores; k++)
+        if (m63f09_co_busy (k)) {
+            int cycles = 1, r = 0, cur = m63f09_cur;
+            t_stat t;
+
+            m63f09_cur = k;
+            m63f09_co_run (k, &m63f09_cores[k], &r, &cycles);
+            t = finish (&m63f09_cores[k], r, cycles, &steps);
+            if (t == SCPE_OK || t == SCPE_STEP || t == STOP_LOOP)
+                m63f09_cur = cur;                       /* the stop remains the one that was decided */
+            else
+                reason = t;                             /* an error of the finished instruction comes first */
+        }
+    m63f09_co_drain = 0;
     return reason;
 }
