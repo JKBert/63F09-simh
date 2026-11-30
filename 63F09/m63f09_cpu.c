@@ -435,7 +435,9 @@ static t_stat cpu_reset (DEVICE *dptr)
     for (k = 0; k < M63_MAXCORES; k++) {
         memset (&m63f09_cores[k], 0, sizeof (m63f09_core_t));
         m63f09_cores[k].id = (uint8) k;
-        m63f09_cores[k].cc = CC_I | CC_F;               /* MD = 0: the 6809 state until LDMD */
+        m63f09_cores[k].cc = CC_E | CC_F | CC_I;        /* as RESET_CC of 63F09.vhd ($D0) ; MD = 0 (MD(31:8) too : every interrupt
+                                                           unmasked, RESET_MD) : the 6809 state until LDMD ; V is not reset by the VHDL
+                                                           (undefined at power-on), 0 here */
     }
     /* Reset vector: 16 bits at 0xFFFFFFFE, the core puts 0xFFFF in front.  The loaders fill the ROM before this is called. */
     vec = ((uint32) rom_mem[PA_RESET_VEC - (PA_ROM_BASE & 0xFFFFFFFFULL)] << 8) | rom_mem[PA_RESET_VEC + 1 - (PA_ROM_BASE & 0xFFFFFFFFULL)];

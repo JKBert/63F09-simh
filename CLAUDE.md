@@ -483,7 +483,10 @@ Mesuré : **43 MIPS** sur une boucle serrée. Programmes GCC exécutés : `gcc-1
 ### Décisions ou informations attendues du propriétaire
 
 - La carte de la **mémoire externe** (provisoirement en `0xF00000000`).
-- Valeur de `MD(31:8)` au **reset** (0 dans le simulateur).
+- Valeur de `MD(31:8)` au **reset** : comme le VHDL (décision du propriétaire, 2026-11-30) : `RESET_MD` met `MD` entier à 0 (toutes les
+  interruptions démasquées), ce que faisait déjà le simulateur. En relisant `RESET_STATE`, **`CC` au reset vaut `$D0` (E, F, I)** dans le VHDL
+  (`RESET_CC`), le simulateur mettait `$50` (sans E) : corrigé, vérifié par lecture de `CC` après le reset sur `soc63f09` ($D0 des deux côtés).
+  `V` n'est pas remis à zéro par le VHDL (indéfini à la mise sous tension) : 0 dans le simulateur.
 - `SETDYN` (`$1805`) : **retiré** (décision du propriétaire, 2026-11-11), l'opcode est réservé et déclenche un `TRAP` (VHDL, binutils, A09, simulateur).
 - `FMAX`/`FCMP`/`FSGNJ` sont choisis par le registre de mode d'arrondi : **comportement voulu** (propriétaire, 2026-11-11), à documenter avec tous les opcodes. `FMAX` donne le **minimum** sous `SETRNE` (valeur du reset), le maximum sous `SETRTZ`, 0 sans drapeau sinon.
 - Les conversions flottant vers entier invalides (NaN, hors plage, négatif vers non signé) donnent 0x80..0 en signé et tous les bits à 1 en non signé, résultats 32 bits étendus par des zéros : **à discuter** (le cas « négatif vers non signé donne tous les bits à 1 » est le plus surprenant). Les 32 bits de poids fort d'un simple sont ignorés (`LDSFP` étend le signe, sans gravité).
