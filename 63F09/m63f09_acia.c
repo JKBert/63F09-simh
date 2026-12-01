@@ -30,8 +30,10 @@
    Bit time = (D + 1) x N / SYSCLK, N = 1, 16 or 64 ; one character = 10 bits.  The time is counted in cycles of the core clock (SET CPU FREQ).
    The transmitter is double buffered as on the RTL (measured with a polling program on soc63f09): a byte written while the shifter is free
    enters it half a bit time later (TDRE low until then) ; a byte written while a character is being sent enters it when that character
-   ends.  ACIA0 is the console: the bytes sent go to the SCP console, the keyboard is polled to fill the receiver.  ACIA1 is not
-   connected.  ATTACH ACIA0 port, ATTACH ACIA1 port : the line goes to a telnet connection on that TCP port instead (a terminal
+   ends.  ACIA0 is the console: the bytes sent go to the SCP console, the keyboard is polled to fill the receiver.  ACIA1 goes to
+   the companion (not simulated : a character sent is lost, nothing is received) while LINK_CTRL bit 2 of the AMC is 0 (after the
+   reset), to its outside port when it is 1 ; the outside port is not connected unless attached.  ATTACH ACIA0 port, ATTACH ACIA1
+   port (the outside port) : the line goes to a telnet connection on that TCP port instead (a terminal
    connects with telnet localhost port ; SHOW ACIAn CONNECTIONS, STATISTICS) ; ACIA0 then leaves the console to SCP (the keys typed
    at the console go nowhere, Ctrl-E still works), DETACH comes back to the console.  The characters keep the rate of the
    programmed baud rate in both directions ; a character sent with nobody connected is lost, as on an unplugged line.
@@ -165,7 +167,7 @@ static void tx_start (acia_t *a, int line, UNIT *uptr)
     a->tx_busy = 0;                                     /* the data register is free again */
     a->shifting = 1;
     acia_irq (a);
-    if (telnet (line)) {
+    if (telnet (line) && (line == 0 || m63f09_acia1_ext ())) {
         tmxr_putc_ln (&acia_ldsc[line], a->txd);       /* lost when nobody is connected */
         tmxr_poll_tx (&acia_desc[line]);
     }
@@ -240,7 +242,11 @@ static t_stat acia_kbd_svc (UNIT *uptr)
             acia_ldsc[line].rcve = 1;
         tmxr_poll_rx (mp);
         tmxr_poll_tx (mp);
-        if (!a->rx_full) {                              /* a character is taken when the receiver is empty : the others wait */
+        if (line == 1 && !m63f09_acia1_ext ()) {        /* the ACIA1 listens to the companion : the outside port is lost */
+            while (tmxr_getc_ln (&acia_ldsc[line]) & TMXR_VALID)
+                ;
+        }
+        else if (!a->rx_full) {                         /* a character is taken when the receiver is empty : the others wait */
             int32 t = tmxr_getc_ln (&acia_ldsc[line]);
 
             if (t & TMXR_VALID)

@@ -25,7 +25,8 @@
      +8n+3..5  MASK of window n : a 1 = an address bit compared
      +8n+6     ATTR of window n : 7 EN, 6 reserved (0), 5 W64, 4-0 ATT (wait, in cycles of 12 ticks)
      +$20      LINK_STATUS (read) : 0 READY, 1 LINKUP ; 0 without a link controller (the SoC of today)
-     +$21      LINK_CTRL : 0 LINK_EN (stays 0 without a link controller), 1 RST_n of the companion (1 = released)
+     +$21      LINK_CTRL : 0 LINK_EN (stays 0 without a link controller), 1 RST_n of the companion (1 = released), 2 the ACIA1 to
+               its outside port (0 = to the companion, the value after the reset ; m63f09_acia.c)
    BASE and MASK are written in shadow copies ; the write of ATTR makes the two copies effective with the attribute.  A read gives
    the effective values.  Everything is 0 after the reset : no window.
    An access of the external domain (below the internal pages $F-FFFC to $F-FFFF) goes to the first window (lowest number) with
@@ -58,7 +59,7 @@ static struct {
     uint32 base[NWIN], mask[NWIN];                      /* effective : 24 bits, A35-A12 */
     uint32 sbase[NWIN], smask[NWIN];                    /* shadow copies */
     uint8  attr[NWIN];
-    uint8  link_ctrl;                                   /* bit 1 RST_n ; bit 0 LINK_EN stays 0 */
+    uint8  link_ctrl;                                   /* bit 2 ACIA1 outside, bit 1 RST_n ; bit 0 LINK_EN stays 0 */
 } amc;
 
 static struct {
@@ -362,8 +363,14 @@ static int amc_wr (void *ctx, uint32 off, uint8 val)
             break;
         }
     } else if (off == 0x21)
-        amc.link_ctrl = (uint8) (val & 0x02);           /* no link controller : LINK_EN stays 0 */
+        amc.link_ctrl = (uint8) (val & 0x06);           /* no link controller : LINK_EN stays 0 */
     return 0;
+}
+
+/* LINK_CTRL bit 2 : the ACIA1 goes to its outside port (1) or to the companion (0) */
+int m63f09_acia1_ext (void)
+{
+    return (amc.link_ctrl >> 2) & 1;
 }
 
 static t_stat amc_reset (DEVICE *dptr)
@@ -515,7 +522,7 @@ REG amc_reg[] = {
     { BRDATAD (BASE, amc.base, 16, 24, NWIN, "effective BASE of the windows (A35-A12)") },
     { BRDATAD (MASK, amc.mask, 16, 24, NWIN, "effective MASK of the windows") },
     { BRDATAD (ATTR, amc.attr, 16, 8, NWIN, "ATTR of the windows : 7 EN, 5 W64, 4-0 ATT") },
-    { HRDATAD (LINKCTRL, amc.link_ctrl, 8, "LINK_CTRL : 1 RST_n of the companion") },
+    { HRDATAD (LINKCTRL, amc.link_ctrl, 8, "LINK_CTRL : 2 ACIA1 to the outside port, 1 RST_n of the companion") },
     { NULL }
 };
 

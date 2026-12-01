@@ -175,6 +175,7 @@ void m63f09_ps2_key (int ch);
    _dbg : also the content of the NOR (loader, DEPOSIT) ; m63f09_amc_byte_rd / _wr : a cycle of the byte side (the NOR answers its
    commands ; nothing there : $FF, the write is lost), always 0. */
 extern int m63f09_amc_any;
+int m63f09_acia1_ext (void);                       /* LINK_CTRL bit 2 : ACIA1 to its outside port */
 int m63f09_amc_byte_side (t_addr pa);
 uint8 *m63f09_amc_byte_ptr (t_addr pa);
 uint8 *m63f09_amc_byte_ptr_dbg (t_addr pa);
