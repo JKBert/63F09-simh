@@ -473,8 +473,9 @@ Mesuré : **43 MIPS** sur une boucle serrée. Programmes GCC exécutés : `gcc-1
    lisaient qu'un octet de l'opérande (`DIRECT8_MODE_READ_STATE` au lieu de `DIRECT32_MODE_READ_STATE`). **Référence RTL** : `run_all.sh`
    exporte `SOC63F09` = l'émulateur construit depuis `rtl/` (`~/cvs/gcc/work_63f09/install_20261130/soc63f09.rtl`) ; jusque-là les oracles
    comparaient à l'émulateur du 18 novembre (`63F09-emulator/build`), qui ne voyait pas les changements du DMC faits depuis : `run_isa`
-   contre le RTL actuel a révélé un défaut de lecture anticipée du DMC (8 cas, un octet servi pour l'adresse suivante), voir binutils
-   `CLAUDE.md` révision 114.
+   contre le RTL actuel a révélé un défaut de lecture anticipée du DMC (8 cas, l'octet précédent servi pour l'adresse suivante), corrigé
+   dans `rtl/63F41.vhd` (CVS 1.52) ; décodage commité en 1.66 ; voir binutils `CLAUDE.md` révision 114. Table des opcodes régénérée
+   (`tools/gen_optab.py`) : cycles de `ADDV`... direct (7) et `BITW` direct (5), et ceux de la révision 103 de binutils.
 5. **Temps** : `sim_interval` est décrémenté du minimum de cycles de la table ; pas de `FUSE`, pas de cache DMC, pas de contention de bus ; les instructions FPU utilisent les cycles de la table (mesurés en RTL).
 6. **Outillage** : fait le 2026-11-30 : `SET CPU HISTORY=n` / `SHOW CPU HISTORY[=n]` (cœur, cycles, PC, registres après l'instruction,
    instruction lue avant), message d'arrêt avec le cœur, le PC et l'instruction (`sim_vm_fprint_stopped`), `EXAMINE -V` = adresse logique du
