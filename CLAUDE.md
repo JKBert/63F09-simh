@@ -165,8 +165,8 @@ section « M1 : état et reste à faire » plus bas décrit donc le jeu d'instru
 | M2 | 63F09 32 bits complet (modes, `TFM`, mul/div, décalages-n, bit-transfer) | programmes de `regress` : mémoire finale identique à l'émulateur RTL | **fait, avec M1** : `run_isa` 613/613, `run_wide` 320/320, `run_shn` 1920/1920, `run_misc` 176/176 |
 | M3 | MMU, anneaux, interruptions, `TRAP`, `FUSE` | tests `mmuR*`, `ring*` de `regress` | **fait** (2026-11-17), pour le cœur 0 : `run_mmu` 34/34 (contre l'émulateur RTL), `run_mmu_exp` 13 programmes sans écart, `run_exc`, `run_irq`. Les programmes `mmuR*` et `ring*` du critère d'origine n'ont pas été rejoués tels quels |
 | M4 | FPU | `dir_fnma`, tests FPU de `regress`, `test/fpu_*` | **fait, avec M1** : `run_fpu`, `run_fpu2`, `run_fpu_edge` |
-| M5 | SMP, BAC, `HALT`/`DMA`, tous les périphériques | tests `dir_*` fonctionnels (sans les critères de cache) | **en partie** : ACIA0 et ACIA1, DMA 63F44 (`run_dma` 19/19). **Reste** : SMP, BAC, `HALT`, PTM, PIA, SPI, TWI, WDG |
-| M6 | stub gdb | `gdb` + `m6809-tdep` : point d'arrêt réellement atteint (jamais testable jusqu'ici) | pas commencé |
+| M5 | SMP, BAC, `HALT`/`DMA`, tous les périphériques | tests `dir_*` fonctionnels (sans les critères de cache) | **fait** (2026-11-30) : SMP (entrelacement `INSTRUCTION`/`ACCESS`/`RANDOM`), BAC (arrêt et relance des cœurs, SLEEP), DMA 63F44 et moteur de contextes, ACIA0/1, PTM0/1, PIA0-4, chien de garde, page de l'AMC et NOR, SPI (MRAM, RTC), TWI, PS/2, Ethernet, I2S ; essais de `run_all.sh`. Ce qui manque encore : « Reste à faire » n° 2 |
+| M6 | stub gdb | `gdb` + `m6809-tdep` : point d'arrêt réellement atteint (jamais testable jusqu'ici) | **fait** (2026-11-30, commande `GDB`) : arrêts, registres (FPU comprise), pile, variables, `finish`, un thread par cœur ; points d'observation le 2026-12-01 ; essai `run_gdb.py` |
 | M7 | compagnon : écran, réseau, audio | selon la spécification du FPGA | pas commencé |
 | M8 | systèmes (FLEX9, UniFLEX, NetBSD) | démarrage | pas commencé |
 
