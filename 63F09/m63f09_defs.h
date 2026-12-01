@@ -106,6 +106,8 @@ typedef struct {
     t_uint64 now;                                       /* cycles of this core (the scheduler of sim_instr runs the core that is behind) */
     uint8  spin;                                        /* the last instruction was a branch to itself (bra *) */
     uint8  id;                                          /* its number (set at the reset ; c - m63f09_cores costs a division) */
+    uint8  whit;                                        /* a watchpoint was hit by the instruction : 'R' or 'W' (0 : none) */
+    uint32 waddr;                                       /* its address (the form of a breakpoint address) */
 } m63f09_core_t;
 
 extern m63f09_core_t m63f09_cores[M63_MAXCORES];
@@ -117,6 +119,9 @@ extern m63f09_core_t m63f09_cores[M63_MAXCORES];
 #define STOP_NXM        4
 #define STOP_LOOP       5                               /* branch to self: the end of a test program */
 #define STOP_WAIT       6                               /* CWAI/SYNC with no interrupt source able to wake the core */
+#define STOP_RESET_REQ  7                               /* third page fault in a row : the hardware resets the core */
+#define STOP_WATCH      8                               /* a watchpoint (BREAK -R / -W) : the instruction has been executed */
+#define M63_WATCH_TYPES (SWMASK ('R') | SWMASK ('W'))
 #define WAIT_CWAI       1
 #define WAIT_SYNC       2
 
@@ -142,7 +147,9 @@ int m63f09_step (m63f09_core_t *c, int *cycles);
    once (a second registration of the same base replaces the first). */
 typedef int (*m63f09_io_rd_t) (void *ctx, uint32 off, uint8 *val);
 typedef int (*m63f09_io_wr_t) (void *ctx, uint32 off, uint8 val);
-void m63f09_io_register (t_addr base, uint32 size, m63f09_io_rd_t rd, m63f09_io_wr_t wr, void *ctx);
+void m63f09_io_register (t_addr base, uint32 size, m63f09_io_rd_t rd, m63f09_io_wr_t wr, void *ctx, DEVICE *dev);
+/* Debug flag of every device (SET <device> DEBUG=REG) : each read and write of one of its registers, with the core and its PC */
+#define M63_DBG_REG     0x0001
 
 /* Core clock in Hz: SET CPU FREQ=n gives the clock for the divider N = 3 of the BAC (default the 100 MHz of the hardware), the BAC
    divides it by N / 3.  The cycles of sim_interval are cycles of this clock. */
@@ -225,7 +232,8 @@ int m63f09_poke_bytes (const m63f09_core_t *c, uint32 la, const uint8 *buf, int 
 extern int m63f09_step_core;                            /* gdb : stop after one instruction of this core (-1 : none) */
 extern uint32 m63f09_elf_flags;                         /* e_flags of the last ELF loaded (bit 0 : 32-bit, bit 1 : FPU) */
 extern int m63f09_elf_loaded;
-extern CTAB m63f09_cmds[];                              /* commands of this simulator (m63f09_gdb.c : GDB) */
+extern CTAB m63f09_cmds[];
+void m63f09_view_sync (void);                         /* the registers shown by the CPU device (SET CPU VIEW) take those of the core */                              /* commands of this simulator (m63f09_gdb.c : GDB) */
 /* Cycles a device adds to the instruction being executed (the context engine holds the core during a command) */
 extern int32 m63f09_stall;
 /* Interleaving of the cores (m63f09_co.c, SET CPU INTERLEAVE) : 0 between instructions, 1 between the bus accesses by the time of

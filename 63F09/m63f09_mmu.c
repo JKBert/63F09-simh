@@ -662,7 +662,7 @@ static t_stat mmu_reset (DEVICE *dptr)
     for (k = 0; k < M63_MAXCORES; k++) {
         sim_cancel (&mmu_unit[k]);
         reserved_slot[k] = -1;
-        m63f09_io_register (MMU_BASE + (t_uint64) k * MMU_STRIDE, 0x1000, mmu_rd, mmu_wr, &mm[k]);
+        m63f09_io_register (MMU_BASE + (t_uint64) k * MMU_STRIDE, 0x1000, mmu_rd, mmu_wr, &mm[k], &mmu_dev);
     }
     return SCPE_OK;
 }

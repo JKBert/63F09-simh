@@ -446,7 +446,7 @@ static t_stat twi_reset (DEVICE *dptr)
     if (eep.addr7 >= 0)
         eep.phase = E_IDLE;
     twi_irq ();
-    m63f09_io_register (TWI_BASE, 8, twi_rd, twi_wr, NULL);
+    m63f09_io_register (TWI_BASE, 8, twi_rd, twi_wr, NULL, &twi_dev);
     return SCPE_OK;
 }
 

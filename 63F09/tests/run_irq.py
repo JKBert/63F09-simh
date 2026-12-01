@@ -28,7 +28,8 @@ PHASES = [
     ('IRQ masked by I stays pending', '\t\tLDA\t\t#$44\n\t\tSTA\t\t>$FFFC0310', ['dep IRQLINES 2'], None, [0, 0, 0, 0, 0x44]),
     ('FIRQ (fast frame)', '\t\tANDCC\t#$BF\n\t\tLDA\t\t#$55\n\t\tSTA\t\t>$FFFC0310', ['dep IRQLINES 1'], 0x0245, [0, 1, 0, 0, 0x55]),
     ('NMI armed by the first S load', '\t\tLDA\t\t#$66\n\t\tSTA\t\t>$FFFC0310', ['dep NMIPEND 1'], None, [0, 0, 1, 0, 0x66]),
-    ('EIRQ3 on level', '\t\tLDA\t\t#$77\n\t\tSTA\t\t>$FFFC0310', ['break FFFF002E', 'go', 'nobreak FFFF002E', 'dep IRQLINES 20'], 0x02C5, [0, 0, 0, 1, 0x77]),
+    ('EIRQ3 masked at the reset', '\t\tLDA\t\t#$78\n\t\tSTA\t\t>$FFFC0310', ['break FFFF002E', 'go', 'nobreak FFFF002E', 'dep IRQLINES 20'], None, [0, 0, 0, 0, 0x78]),
+    ('EIRQ3 on level (opened by ENI)', '\t\tENI\n\t\tLDA\t\t#$77\n\t\tSTA\t\t>$FFFC0310', ['break FFFF002E', 'go', 'nobreak FFFF002E', 'dep IRQLINES 20'], 0x02C5, [0, 0, 0, 1, 0x77]),
 ]
 
 bad = 0

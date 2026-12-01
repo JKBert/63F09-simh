@@ -48,6 +48,8 @@
 #include <string.h>
 #include "m63f09_defs.h"
 
+extern DEVICE amc_dev;
+
 #define NWIN        4
 #define NEXT8       4
 #define AMC_BASE    0xFFFFE1000ULL
@@ -368,7 +370,7 @@ static t_stat amc_reset (DEVICE *dptr)
 {
     memset (&amc, 0, sizeof (amc));
     amc_recount ();
-    m63f09_io_register (AMC_BASE, 0x1000, amc_rd, amc_wr, NULL);
+    m63f09_io_register (AMC_BASE, 0x1000, amc_rd, amc_wr, NULL, &amc_dev);
     return SCPE_OK;
 }
 

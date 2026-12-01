@@ -465,7 +465,7 @@ static t_stat eth_reset (DEVICE *dptr)
     memset (&eth, 0, sizeof (eth));
     phy_reset ();
     eth_irq ();
-    m63f09_io_register (ETH_BASE, 64, eth_rd, eth_wr, NULL);
+    m63f09_io_register (ETH_BASE, 64, eth_rd, eth_wr, NULL, &eth_dev);
     if (attached)
         sim_activate (&NETU, cycles (20000.0));
     return SCPE_OK;

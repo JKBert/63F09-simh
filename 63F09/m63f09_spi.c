@@ -491,7 +491,7 @@ static t_stat spi_reset (DEVICE *dptr)
         first = 0;
     }
     spi_irq ();
-    m63f09_io_register (SPI_BASE, 4, spi_rd, spi_wr, NULL);
+    m63f09_io_register (SPI_BASE, 4, spi_rd, spi_wr, NULL, &spi_dev);
     return SCPE_OK;
 }
 

@@ -415,9 +415,9 @@ static t_stat dma_reset (DEVICE *dptr)
     dma.ackread = 1;
     dma.last = DMA_NCH - 1;
     sim_cancel (&dptr->units[0]);
-    m63f09_io_register (DMA_CTRL_BASE, 0x1000, dma_ctrl_rd, dma_ctrl_wr, NULL);
+    m63f09_io_register (DMA_CTRL_BASE, 0x1000, dma_ctrl_rd, dma_ctrl_wr, NULL, &dma_dev);
     for (c = 0; c < DMA_NCH; c++)
-        m63f09_io_register (DMA_CH_BASE (c), 0x1000, dma_ch_rd, dma_ch_wr, &dma.ch[c]);
+        m63f09_io_register (DMA_CH_BASE (c), 0x1000, dma_ch_rd, dma_ch_wr, &dma.ch[c], &dma_dev);
     return SCPE_OK;
 }
 

@@ -5,6 +5,7 @@
 
   gdb/carre.c  compiled -m63f09 -msoc -O0 -g : breakpoint on a function (after its prologue), its argument, the backtrace,
                finish (the int of 4 bytes returned in X), next, a global and a local variable, the thread of core 0.
+               watch, rwatch, awatch of the global (stops after the instruction, old and new values).
   gdb/flottant.c  compiled -m63f09hf : finish of a float function (FP0, low 32 bits) and of a double one, $fp0.f, a write of
                $fp1 read back after a flush of the register cache of gdb.
   smp/lock.s   two cores : a breakpoint reached by core 1 (thread 2), stepi on that thread only (core 0 does not move), the
@@ -59,6 +60,14 @@ checks = [r'Breakpoint 1, carre \(n=1\) at .*carre\.c', r'#1 .* in main \(\) at 
           r'\$3 = 2', r'\$4 = 1', r'Thread 1 \(core 0\)']
 miss = [c for c in checks if not re.search(c, out)]
 print('%-6s   %s' % ('carre', 'OK' if not miss else 'FAIL, missing : %s' % miss))
+bad += 1 if miss else 0
+
+out = session(tmp, elf, 'break main\ncontinue\ndelete\nwatch total\ncontinue\ncontinue\ndelete\nrwatch total\ncontinue\ndelete\n'
+              'awatch total\ncontinue\ndelete\ncontinue')
+checks = [r'Hardware watchpoint 2: total\s+Old value = 0\s+New value = 2', r'Old value = 2\s+New value = 7',
+          r'Hardware read watchpoint 3: total\s+Value = 7', r'Hardware access \(read/write\) watchpoint 4: total\s+Old value = 7\s+New value = 17']
+miss = [c for c in checks if not re.search(c, out)]
+print('%-6s   %s' % ('watch', 'OK' if not miss else 'FAIL, missing : %s' % miss))
 bad += 1 if miss else 0
 
 elf = os.path.join(tmp, 'flottant.elf')

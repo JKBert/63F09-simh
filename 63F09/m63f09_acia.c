@@ -290,7 +290,7 @@ static t_stat acia_reset (DEVICE *dptr)
     memset (a, 0, sizeof (*a));
     a->div = 0xFFFF;
     m63f09_irq (M63_LINE_EIRQ + 23 - line, 0);
-    m63f09_io_register (line ? 0xFFFFEE004ULL : 0xFFFFEE000ULL, 4, acia_rd, acia_wr, a);
+    m63f09_io_register (line ? 0xFFFFEE004ULL : 0xFFFFEE000ULL, 4, acia_rd, acia_wr, a, line ? &acia1_dev : &acia0_dev);
     sim_cancel (&dptr->units[0]);
     sim_cancel (&dptr->units[1]);
     sim_activate_abs (&dptr->units[1], KBD_POLL_CYCLES);

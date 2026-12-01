@@ -159,7 +159,7 @@ static t_stat pia_reset (DEVICE *dptr)
         p->irq1 = p->irq2 = 0;
         p->pulses = 0;
         pia_update (k);
-        m63f09_io_register (0xFFFFEF000ULL + 2 * (t_uint64) k, 2, pia_rd, pia_wr, p);
+        m63f09_io_register (0xFFFFEF000ULL + 2 * (t_uint64) k, 2, pia_rd, pia_wr, p, &pia_dev);
     }
     return SCPE_OK;
 }

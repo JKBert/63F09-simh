@@ -27,9 +27,9 @@
 #include <string.h>
 #include "m63f09_defs.h"
 
-/* 1 : an invalid float -> integer conversion gives the "integer indefinite" (signed 0x80..0, unsigned all ones, negative included), what the RTL of
-   2026-11-11 does ; 0 : saturation (owner's choice B of 2026-11-11, proposal in regress/proto/dmcnew/fpub/63F39.vhd): NaN and too large -> the largest
-   integer, too small -> the smallest, negative to unsigned -> 0.  Set to 0 once soc63f09 is regenerated from the new 63F39.vhd. */
+/* 0 (the hardware, 63F39.vhd since 2026-11-11, owner's choice B) : an invalid float -> integer conversion saturates : NaN (counted as positive) and too
+   large -> the largest integer, too small (-inf included) -> the smallest, negative to unsigned -> 0 ; NV is set and NX cleared.  A negative value that
+   rounds to 0 is not invalid (result 0, NX).  1 : the "integer indefinite" of the RTL before 2026-11-11 (signed 0x80..0, unsigned all ones). */
 #ifndef M63_RTL_F2I_INDEFINITE
 #define M63_RTL_F2I_INDEFINITE 0
 #endif
@@ -442,7 +442,7 @@ void m63f09_fpu_cvt (int kind, int cop, int s32, int rm, t_uint64 d1, t_uint64 *
             fl |= F_NV;
         } else {
             switch (rm) {
-                case 1: case 7: ri = trunc (x); break;
+                case 1: case 5: case 6: case 7: ri = trunc (x); break;   /* 63F39.vhd: codes 5-7 do not round (unreachable) */
                 case 2: ri = floor (x); break;
                 case 3: ri = ceil (x); break;
                 case 4: ri = round (x); break;

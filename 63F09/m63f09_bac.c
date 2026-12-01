@@ -487,7 +487,7 @@ static t_stat bac_reset (DEVICE *dptr)
     slp.frozen = 0;
     sim_cancel (&bac_units[0]);
     sim_cancel (&bac_units[1]);
-    m63f09_io_register (BAC_BASE, 0x1000, bac_rd, bac_wr, NULL);
+    m63f09_io_register (BAC_BASE, 0x1000, bac_rd, bac_wr, NULL, &bac_dev);
     return SCPE_OK;
 }
 
@@ -514,7 +514,7 @@ static int line_of_name (CONST char *cptr)
     return M63_LINE_EIRQ + (int) n;
 }
 
-static t_stat bac_set_pin (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
+static t_stat bac_set_pin_any (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
 {
     int line = line_of_name (cptr);
 
@@ -522,6 +522,14 @@ static t_stat bac_set_pin (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
         return SCPE_ARG;
     m63f09_irq (line, val);
     return SCPE_OK;
+}
+
+static t_stat bac_set_pin (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
+{
+    t_stat r = bac_set_pin_any (uptr, val, cptr, desc);
+
+    m63f09_view_sync ();                                /* IRQLINES of the core shown */
+    return r;
 }
 
 static t_stat bac_set_relock (UNIT *uptr, int32 val, CONST char *cptr, void *desc)

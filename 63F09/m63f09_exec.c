@@ -239,7 +239,6 @@ typedef struct {
 /* A page fault is not a stop either: the registers are restored from the copy made before the instruction and the TRAP is taken
    (63F09.vhd, PAGEFAULT_STATE).  STOP_RESET_REQ: the third fault in a row, the hardware resets the core and its MMU. */
 #define STOP_PF_INT     101
-#define STOP_RESET_REQ  7
 
 static t_addr la_to_pa (const ctx_t *x, uint32 la)
 {
@@ -323,8 +322,23 @@ static inline uint8 rd8k (ctx_t *x, uint32 la, int kind)
     return rd8k_slow (x, la, kind);
 }
 
+/* Watchpoints : SIMH breakpoints of type R or W on a logical address, in the form of the address of an E breakpoint (32 bits, or $FFFF in
+   front of a 16-bit address).  Every data byte read or written is tested (not the bytes of the instruction) ; the instruction goes on to
+   its end, then the run stops (finish of m63f09_cpu.c).  A page fault restores the core, the mark with it. */
+static void watch_test (ctx_t *x, uint32 la, int32 typ)
+{
+    t_addr a = x->wide ? (t_addr) la : (t_addr) (0xFFFF0000u | (la & 0xFFFF));
+
+    if (x->c->whit == 0 && sim_brk_test (a, typ)) {
+        x->c->whit = (uint8) (typ == SWMASK ('W') ? 'W' : 'R');
+        x->c->waddr = (uint32) a;
+    }
+}
+
 static uint8 rd8 (ctx_t *x, uint32 la)
 {
+    if (sim_brk_summ & M63_WATCH_TYPES)
+        watch_test (x, la, SWMASK ('R'));
     return rd8k (x, la, MMU_READ);
 }
 
@@ -350,6 +364,8 @@ static inline void wr8 (ctx_t *x, uint32 la, uint8 v)
 {
     if (x->stop == STOP_PF_INT)
         return;
+    if (sim_brk_summ & M63_WATCH_TYPES)
+        watch_test (x, la, SWMASK ('W'));
     bus_yield (x);
     if (!x->mm) {
         uint8 *p = m63f09_fast_wr (la_to_pa (x, la));

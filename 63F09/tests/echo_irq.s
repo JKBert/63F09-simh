@@ -8,6 +8,7 @@ _start:
 	clra
 	sta	>$FFFC0300		/* last byte received */
 	lds	#$FFFD0000
+	eni			/* open the EIRQ (all masked at the reset) */
 	ldx	#$FFFEE000
 	clr	2,x			/* divisor 12 */
 	lda	#12

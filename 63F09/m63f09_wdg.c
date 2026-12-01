@@ -121,7 +121,7 @@ static t_stat wdg_reset (DEVICE *dptr)
         wdg.status = 0;
         sim_cancel (&wdg_unit);
     }
-    m63f09_io_register (0xFFFFE9000ULL, 5, wdg_rd, wdg_wr, NULL);
+    m63f09_io_register (0xFFFFE9000ULL, 5, wdg_rd, wdg_wr, NULL, &wdg_dev);
     return SCPE_OK;
 }
 

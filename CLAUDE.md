@@ -145,8 +145,13 @@ Répertoire **`63F09/`** ajouté à ce dépôt (aucun fichier amont modifié, sa
   20 ms) ; `run_cmd (RU_CONT)` pour courir. Trois défauts de `gdb/m6809-tdep.c` corrigés le même jour (binutils-gdb, révision 111) :
   V et DS mal dimensionnés, aucune table DWARF -> gdb (les variables étaient illisibles), valeur de retour lue dans X:D. Essai
   `run_gdb.py` (gdb installé). Registres FPU ajoutés le même jour (après DS : FP0-FP15 sur 8 octets, FPCC sur 1, seulement si l'ELF a
-  le bit FPU ; binutils-gdb révision 112). Non fait : les points d'observation (watchpoints), un programme 16 bits (un ELF 16 bits
-  n'est pas exécutable par le simulateur : le cœur 16 bits ne voit que le segment $FFFF).
+  le bit FPU ; binutils-gdb révision 112). Points d'observation faits le 2026-12-01 : types de points d'arrêt `R` et `W` de SCP
+  (`BREAK -R`/`-W`, `sim_brk_types`), testés sur chaque octet de DONNÉES lu (`rd8`) ou écrit (`wr8`) de `m63f09_exec.c`, jamais sur les
+  octets de l'instruction, adresse logique sous la forme d'une adresse de point `E` ; `watch_test` marque le cœur (`whit`, `waddr`),
+  l'instruction va jusqu'au bout et `finish` rend `STOP_WATCH` (8) une fois son temps compté (une faute de page restaure le cœur, la
+  marque avec) ; gdb : `Z2`/`Z3`/`Z4` = un point par octet (`W`, `R`, `R|W`), réponse `watch:`/`rwatch:`/`awatch:` (table `gwatch`
+  pour nommer un `Z4`). Coût sans point posé : un test de `sim_brk_summ` par accès. Essai : cas `watch` de `run_gdb.py`. Non fait : un
+  programme 16 bits (un ELF 16 bits n'est pas exécutable par le simulateur : le cœur 16 bits ne voit que le segment $FFFF).
 
 ## Jalons et critères de réussite
 
@@ -466,7 +471,13 @@ Mesuré : **43 MIPS** sur une boucle serrée. Programmes GCC exécutés : `gcc-1
 6. **Outillage** : fait le 2026-11-30 : `SET CPU HISTORY=n` / `SHOW CPU HISTORY[=n]` (cœur, cycles, PC, registres après l'instruction,
    instruction lue avant), message d'arrêt avec le cœur, le PC et l'instruction (`sim_vm_fprint_stopped`), `EXAMINE -V` = adresse logique du
    cœur 0 (MMU traversée sans effet de bord : `m63f09_mmu_peek`, mémoire seulement), `STEP n` compte des instructions (SCP comptait des cycles).
-   Reste : `DEBTAB` (traces par périphérique), choisir le cœur vu par `EXAMINE -V` et par les registres du CPU (toujours le cœur 0).
+   Choix du cœur affiché fait le 2026-12-01 : `SET CPU VIEW=n|AUTO` ; les registres du CPU de SCP pointent vers une copie (`vshadow`)
+   des registres du cœur affiché, rafraîchie à chaque arrêt, au reset, après `LOAD`, après `SET BAC ASSERT/RELEASE` et après une
+   session gdb ; au départ de la simulation, seuls les registres changés par `DEPOSIT` (copie différente de `vsnap`) retournent au
+   cœur (`view_in`), pour ne pas écraser ce qu'un chargeur, le BAC ou gdb ont changé. `EXAMINE -V` et le désassembleur suivent le
+   cœur affiché. Traces par périphérique faites le même jour : `m63f09_io_register` reçoit le `DEVICE` propriétaire, `cpu_reset` donne à
+   tout périphérique sans `debflags` le drapeau `REG` (`M63_DBG_REG`) ; `m63f09_read8`/`m63f09_write8` tracent chaque accès à un registre
+   (`io_trace` : cœur, PC, adresse, décalage, valeur). Exemple : `SET PTM0 DEBUG=REG`, `SET DEBUG STDOUT`.
 7. **Performance** (2026-11-30, mesurée au profileur callgrind ; i9-10900F, un cœur) : boucle simple 15,6 -> **41 MIPS**, code compilé
    (`tests/bench/bench.c`, `-O2`) environ **33 MIPS** (objectif 43 : le circuit). Fait : (1) accès directs à la ROM et à la RAM interne quand
    la MMU ne traduit pas (`m63f09_fast_rd`/`m63f09_fast_wr`, `static inline` dans `m63f09_defs.h`) ; (2) `-O3 -flto` pour `m63f09` dans le
@@ -483,13 +494,19 @@ Mesuré : **43 MIPS** sur une boucle serrée. Programmes GCC exécutés : `gcc-1
 ### Décisions ou informations attendues du propriétaire
 
 - La carte de la **mémoire externe** (provisoirement en `0xF00000000`).
-- Valeur de `MD(31:8)` au **reset** : comme le VHDL (décision du propriétaire, 2026-11-30) : `RESET_MD` met `MD` entier à 0 (toutes les
-  interruptions démasquées), ce que faisait déjà le simulateur. En relisant `RESET_STATE`, **`CC` au reset vaut `$D0` (E, F, I)** dans le VHDL
+- Valeur de `MD(31:8)` au **reset** : le propriétaire a d'abord dit « comme le VHDL » (0, tout démasqué), puis a choisi l'option A
+  (2026-11-30, « c'est une erreur de conception ») : `$FFFFFF`, toutes les EIRQ masquées jusqu'à `ENI` ou l'écriture du masque. Fait dans
+  `rtl/63F09.vhd` (CVS 1.65, 2026-12-01). Dans le simulateur, macro `M63_RESET_IMASK` (`m63f09_cpu.c`) = `$FFFFFF`. Les essais qui
+  prennent des EIRQ ouvrent le masque : `ENI` puis `ORCC #$50` juste après `LDMD` (`run_exc`, `run_acia`, `run_dma` : même état
+  qu'avant, donc identiques sur l'ancien et le nouveau RTL), `ENI` dans la phase EIRQ3 de `run_irq` (une IRQ levée dès le départ serait
+  sinon prise avant `LDS`), plus une phase « EIRQ3 masked at the reset » (contrôle négatif).
+- `run_all.sh` n'affichait que la dernière ligne de chaque essai et ignorait son code de sortie : un échec au milieu d'un essai était
+  caché par une dernière ligne OK. Depuis le 2026-12-01, un code non nul ajoute `EXIT n` et les lignes en échec. En relisant `RESET_STATE`, **`CC` au reset vaut `$D0` (E, F, I)** dans le VHDL
   (`RESET_CC`), le simulateur mettait `$50` (sans E) : corrigé, vérifié par lecture de `CC` après le reset sur `soc63f09` ($D0 des deux côtés).
   `V` n'est pas remis à zéro par le VHDL (indéfini à la mise sous tension) : 0 dans le simulateur.
 - `SETDYN` (`$1805`) : **retiré** (décision du propriétaire, 2026-11-11), l'opcode est réservé et déclenche un `TRAP` (VHDL, binutils, A09, simulateur).
 - `FMAX`/`FCMP`/`FSGNJ` sont choisis par le registre de mode d'arrondi : **comportement voulu** (propriétaire, 2026-11-11), à documenter avec tous les opcodes. `FMAX` donne le **minimum** sous `SETRNE` (valeur du reset), le maximum sous `SETRTZ`, 0 sans drapeau sinon.
-- Les conversions flottant vers entier invalides (NaN, hors plage, négatif vers non signé) donnent 0x80..0 en signé et tous les bits à 1 en non signé, résultats 32 bits étendus par des zéros : **à discuter** (le cas « négatif vers non signé donne tous les bits à 1 » est le plus surprenant). Les 32 bits de poids fort d'un simple sont ignorés (`LDSFP` étend le signe, sans gravité).
+- Les conversions flottant vers entier invalides **saturent**, comme le VHDL (`63F39.vhd` depuis le 2026-11-11, choix B du propriétaire ; « conforme au VHDL », rappel du 2026-12-01) : NaN (compté positif) et trop grand -> le plus grand entier, trop petit (-inf compris) -> le plus petit, négatif vers non signé -> 0 ; `NV` posé, `NX` effacé ; une valeur négative qui s'arrondit à 0 n'est pas invalide (0, `NX`). Résultats de 32 bits étendus par des zéros. `M63_RTL_F2I_INDEFINITE` = 0. Vérifié par `run_fpu_edge.py` contre l'émulateur de `rtl/` (variable `SOC63F09`). `LDSFP` étend par des zéros depuis la révision 70 de binutils.
 
 ## Règles de travail
 

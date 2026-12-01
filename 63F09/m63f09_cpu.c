@@ -44,6 +44,42 @@ static uint8 *ext_mem = NULL;                           /* external memory (64-b
 static t_uint64 ext_size = 0;
 static t_addr ext_base = 0;                             /* $0:0000:0000, the place of the memory ; SET CPU EXTBASE moves it */
 
+/* The core whose registers the CPU device shows (SET CPU VIEW=n | AUTO) : SCP reads and writes a copy of its registers (vshadow),
+   refreshed at each stop, reset, load and change of view ; when the simulation starts again, only the registers that DEPOSIT changed
+   (vshadow differs from vsnap, the copy as it was refreshed) go back to the core, so that what changed the core in between (a load, a
+   pin of the BAC, gdb) is kept.  AUTO : the core that stopped. */
+/* MD(31:8) at the reset.  Owner's decision of 2026-11-30 (option A) : $FFFFFF, every EIRQ masked until ENI or a write of the mask (63F09.vhd
+   of the private tree md_reset_20261130) ; 0 (every EIRQ open) is what the rtl/ of the owner does until that change is installed there. */
+#ifndef M63_RESET_IMASK
+#define M63_RESET_IMASK 0xFFFFFF
+#endif
+
+static int view = 0, view_auto = 0;
+static m63f09_core_t vshadow, vsnap;
+
+static int view_core (void)
+{
+    int k = view_auto ? m63f09_cur : view;
+
+    return (k >= 0 && k < m63f09_ncores) ? k : 0;
+}
+
+void m63f09_view_sync (void)
+{
+    vshadow = vsnap = m63f09_cores[view_core ()];
+}
+
+#define VIEW_IN(f) if (vshadow.f != vsnap.f) c->f = vshadow.f
+static void view_in (void)
+{
+    m63f09_core_t *c = &m63f09_cores[view_core ()];
+
+    VIEW_IN (pc); VIEW_IN (s); VIEW_IN (u); VIEW_IN (x); VIEW_IN (y); VIEW_IN (v);
+    VIEW_IN (a); VIEW_IN (b); VIEW_IN (e); VIEW_IN (f); VIEW_IN (dp); VIEW_IN (ds);
+    VIEW_IN (cc); VIEW_IN (md); VIEW_IN (imask); VIEW_IN (irq_lines); VIEW_IN (nmi_pend); VIEW_IN (wait); VIEW_IN (s_loaded);
+    vsnap = vshadow;
+}
+
 /* Interleaving of the cores (SET CPU INTERLEAVE, m63f09_co.c) and its pseudo-random generator (xorshift64*, SET CPU SEED : the
    generator starts again from the seed at each reset, so a run is reproducible) */
 int m63f09_interleave = 0;
@@ -63,7 +99,7 @@ uint16 m63f09_arch_of_md (uint8 md)
 
 uint16 m63f09_dis_arch (void)
 {
-    return dis_arch ? dis_arch : m63f09_arch_of_md (m63f09_cores[0].md);
+    return dis_arch ? dis_arch : m63f09_arch_of_md (m63f09_cores[view_core ()].md);
 }
 
 /* Physical memory ----------------------------------------------------------------------------------------------- */
@@ -73,22 +109,32 @@ uint32 m63f09_io_count = 0;                             /* accesses that were no
 static t_uint64 icount = 0;                             /* instructions executed, every core (register ICOUNT) */
 
 #define M63_MAXIO   32
-static struct { t_addr base; uint32 size; m63f09_io_rd_t rd; m63f09_io_wr_t wr; void *ctx; } io_tab[M63_MAXIO];
+static struct { t_addr base; uint32 size; m63f09_io_rd_t rd; m63f09_io_wr_t wr; void *ctx; DEVICE *dev; } io_tab[M63_MAXIO];
 static int io_n = 0;
 
-void m63f09_io_register (t_addr base, uint32 size, m63f09_io_rd_t rd, m63f09_io_wr_t wr, void *ctx)
+void m63f09_io_register (t_addr base, uint32 size, m63f09_io_rd_t rd, m63f09_io_wr_t wr, void *ctx, DEVICE *dev)
 {
     int i;
 
     for (i = 0; i < io_n; i++)
-        if (io_tab[i].base == base) {
-            io_tab[i].size = size; io_tab[i].rd = rd; io_tab[i].wr = wr; io_tab[i].ctx = ctx;
+        if (io_tab[i].base == base)
+            break;
+    if (i == io_n) {
+        if (io_n >= M63_MAXIO)
             return;
-        }
-    if (io_n < M63_MAXIO) {
-        io_tab[io_n].base = base; io_tab[io_n].size = size; io_tab[io_n].rd = rd; io_tab[io_n].wr = wr; io_tab[io_n].ctx = ctx;
         io_n++;
     }
+    io_tab[i].base = base; io_tab[i].size = size; io_tab[i].rd = rd; io_tab[i].wr = wr; io_tab[i].ctx = ctx; io_tab[i].dev = dev;
+}
+
+/* SET <device> DEBUG=REG : one line per register access (the core, the PC of its instruction, the physical address and the offset in the
+   region of the device ; "no register" when nothing answers there) */
+static void io_trace (int k, t_addr pa, int wr, uint8 v, int r)
+{
+    const m63f09_core_t *c = &m63f09_cores[m63f09_cur];
+
+    sim_debug (M63_DBG_REG, io_tab[k].dev, "core %d PC %08X %s %09" LL_FMT "X (+%03X) %02X%s\n", m63f09_cur, c->pc,
+               wr ? "write" : "read ", (t_uint64) pa, (uint32) (pa - io_tab[k].base), v, r ? " (no register)" : "");
 }
 
 static int io_find (t_addr pa)
@@ -130,8 +176,13 @@ int m63f09_read8 (t_addr pa, uint8 *val)
     if ((pa & PA_MASK) < PA_RAM_BASE && m63f09_amc_any && m63f09_amc_byte_side (pa & PA_MASK))
         return m63f09_amc_byte_rd (pa & PA_MASK, val);  /* byte side : the NOR, or $FF (no memory there) */
     k = io_find (pa & PA_MASK);
-    if (k >= 0 && io_tab[k].rd)
-        return io_tab[k].rd (io_tab[k].ctx, (uint32) ((pa & PA_MASK) - io_tab[k].base), val);
+    if (k >= 0 && io_tab[k].rd) {
+        int r = io_tab[k].rd (io_tab[k].ctx, (uint32) ((pa & PA_MASK) - io_tab[k].base), val);
+
+        if (io_tab[k].dev && (io_tab[k].dev->dctrl & M63_DBG_REG))
+            io_trace (k, pa & PA_MASK, 0, *val, r);
+        return r;
+    }
     return 1;
 }
 
@@ -148,8 +199,13 @@ int m63f09_write8 (t_addr pa, uint8 val)
     if ((pa & PA_MASK) < PA_RAM_BASE && m63f09_amc_any && m63f09_amc_byte_side (pa & PA_MASK))
         return m63f09_amc_byte_wr (pa & PA_MASK, val);  /* byte side : the NOR, or lost (no memory there) */
     k = io_find (pa & PA_MASK);
-    if (k >= 0 && io_tab[k].wr)
-        return io_tab[k].wr (io_tab[k].ctx, (uint32) ((pa & PA_MASK) - io_tab[k].base), val);
+    if (k >= 0 && io_tab[k].wr) {
+        int r = io_tab[k].wr (io_tab[k].ctx, (uint32) ((pa & PA_MASK) - io_tab[k].base), val);
+
+        if (io_tab[k].dev && (io_tab[k].dev->dctrl & M63_DBG_REG))
+            io_trace (k, pa & PA_MASK, 1, val, r);
+        return r;
+    }
     /* a write to the ROM is dropped by the hardware: it is not an error (map_byte refuses it for a normal write) */
     if ((pa & PA_MASK) >= PA_ROM_BASE)
         return 0;
@@ -223,14 +279,14 @@ int m63f09_step_core = -1;                              /* gdb : the run stops a
 
 /* SCP interface -------------------------------------------------------------------------------------------------- */
 
-/* EXAMINE : a physical address ; with -V a logical address of core 0 (the core whose registers the CPU device shows), translated by its
-   MMU and its state, memory only.  The display of the PC at a stop of SCP (STEP, Ctrl-E) uses -V. */
+/* EXAMINE : a physical address ; with -V a logical address of the core whose registers the CPU device shows (SET CPU VIEW), translated
+   by its MMU and its state, memory only.  The display of the PC at a stop of SCP (STEP, Ctrl-E) uses -V. */
 static t_stat cpu_ex (t_value *vptr, t_addr addr, UNIT *uptr, int32 sw)
 {
     uint8 v;
 
     if (sw & SWMASK ('V')) {
-        if (addr > 0xFFFFFFFFu || m63f09_peek_bytes (&m63f09_cores[0], (uint32) addr, &v, 1) != 1)
+        if (addr > 0xFFFFFFFFu || m63f09_peek_bytes (&m63f09_cores[view_core ()], (uint32) addr, &v, 1) != 1)
             return SCPE_NXM;
     }
     else if (addr > PA_MASK || m63f09_read8 (addr, &v))
@@ -275,6 +331,36 @@ static void hist_end (hist_t *h, const m63f09_core_t *c)
     h->cc = c->cc; h->a = c->a; h->b = c->b; h->e = c->e; h->f = c->f; h->dp = c->dp; h->ds = c->ds;
     h->x = c->x; h->y = c->y; h->u = c->u; h->s = c->s; h->v = c->v;
     h->now = c->now;
+}
+
+static t_stat cpu_set_view (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
+{
+    t_stat r;
+    t_value v;
+
+    if (cptr == NULL || *cptr == 0)
+        return SCPE_ARG;
+    view_in ();                                         /* what DEPOSIT changed goes to the core shown until now */
+    if (MATCH_CMD (cptr, "AUTO") == 0)
+        view_auto = 1;
+    else {
+        v = get_uint (cptr, 10, M63_MAXCORES - 1, &r);
+        if (r != SCPE_OK || (int) v >= m63f09_ncores)
+            return sim_messagef (SCPE_ARG, "VIEW=AUTO or a core number, 0 to %d\n", m63f09_ncores - 1);
+        view = (int) v;
+        view_auto = 0;
+    }
+    m63f09_view_sync ();
+    return SCPE_OK;
+}
+
+static t_stat cpu_show_view (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
+{
+    if (view_auto)
+        fprintf (st, "registers of the core that stopped (now core %d)\n", view_core ());
+    else
+        fprintf (st, "registers of core %d\n", view);
+    return SCPE_OK;
 }
 
 static t_stat cpu_set_interleave (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
@@ -392,6 +478,8 @@ static t_bool cpu_fprint_stopped (FILE *st, t_stat reason)
 
     if (m63f09_ncores > 1)
         fprintf (st, ", core %d", m63f09_cur);
+    if (reason == STOP_WATCH)
+        fprintf (st, ", %s %08X", c->whit == 'W' ? "write to" : "read of", c->waddr);
     fprintf (st, ", PC: %08X", c->pc);
     if (n > 0) {
         fprintf (st, " (");
@@ -409,6 +497,13 @@ static t_stat cpu_dep (t_value val, t_addr addr, UNIT *uptr, int32 sw)
     return SCPE_OK;
 }
 
+extern DEVICE cpu_dev;
+
+static DEBTAB reg_debug[] = {
+    { "REG", M63_DBG_REG, "reads and writes of the registers of the device" },
+    { NULL, 0, NULL }
+};
+
 static t_stat cpu_reset (DEVICE *dptr)
 {
     int k;
@@ -416,6 +511,11 @@ static t_stat cpu_reset (DEVICE *dptr)
 
     sim_vm_fprint_stopped = &cpu_fprint_stopped;
     sim_vm_cmd = m63f09_cmds;
+    for (k = 0; sim_devices[k] != NULL; k++)            /* every device : SET <device> DEBUG=REG (m63f09_read8, m63f09_write8) */
+        if (sim_devices[k] != &cpu_dev && sim_devices[k]->debflags == NULL) {
+            sim_devices[k]->flags |= DEV_DEBUG;
+            sim_devices[k]->debflags = reg_debug;
+        }
     {
         static int first = 1;                           /* test aid : M63F09_INTERLEAVE=ACCESS or RANDOM[:seed] is the default */
         const char *e = getenv ("M63F09_INTERLEAVE");
@@ -435,15 +535,17 @@ static t_stat cpu_reset (DEVICE *dptr)
     for (k = 0; k < M63_MAXCORES; k++) {
         memset (&m63f09_cores[k], 0, sizeof (m63f09_core_t));
         m63f09_cores[k].id = (uint8) k;
-        m63f09_cores[k].cc = CC_E | CC_F | CC_I;        /* as RESET_CC of 63F09.vhd ($D0) ; MD = 0 (MD(31:8) too : every interrupt
-                                                           unmasked, RESET_MD) : the 6809 state until LDMD ; V is not reset by the VHDL
-                                                           (undefined at power-on), 0 here */
+        m63f09_cores[k].cc = CC_E | CC_F | CC_I;        /* as RESET_CC of 63F09.vhd ($D0) */
+        m63f09_cores[k].imask = M63_RESET_IMASK;        /* MD(31:8) of RESET_MD ; V is not reset by the VHDL (undefined at
+                                                           power-on), 0 here */
     }
     /* Reset vector: 16 bits at 0xFFFFFFFE, the core puts 0xFFFF in front.  The loaders fill the ROM before this is called. */
     vec = ((uint32) rom_mem[PA_RESET_VEC - (PA_ROM_BASE & 0xFFFFFFFFULL)] << 8) | rom_mem[PA_RESET_VEC + 1 - (PA_ROM_BASE & 0xFFFFFFFFULL)];
     for (k = 0; k < M63_MAXCORES; k++)                  /* every core starts from the same vector (the BAC starts cores 1..7 later) */
         m63f09_cores[k].pc = 0xFFFF0000u | vec;
-    sim_brk_types = sim_brk_dflt = SWMASK ('E');
+    sim_brk_types = SWMASK ('E') | M63_WATCH_TYPES;     /* E : execution ; R, W : data read or written (watchpoints) */
+    sim_brk_dflt = SWMASK ('E');
+    m63f09_view_sync ();
     return SCPE_OK;
 }
 
@@ -597,26 +699,26 @@ static t_stat cpu_show_disasm (FILE *st, UNIT *uptr, int32 val, CONST void *desc
 UNIT cpu_unit = { UDATA (NULL, 0, 0) };
 
 REG cpu_reg[] = {
-    { HRDATAD (PC, m63f09_cores[0].pc, 32, "program counter") },
-    { HRDATAD (S,  m63f09_cores[0].s,  32, "system stack pointer") },
-    { HRDATAD (U,  m63f09_cores[0].u,  32, "user stack pointer") },
-    { HRDATAD (X,  m63f09_cores[0].x,  32, "index register X") },
-    { HRDATAD (Y,  m63f09_cores[0].y,  32, "index register Y") },
-    { HRDATAD (V,  m63f09_cores[0].v,  32, "register V (32 bits in the 63F09 state)") },
-    { HRDATAD (A,  m63f09_cores[0].a,  8,  "accumulator A") },
-    { HRDATAD (B,  m63f09_cores[0].b,  8,  "accumulator B") },
-    { HRDATAD (E,  m63f09_cores[0].e,  8,  "accumulator E") },
-    { HRDATAD (F,  m63f09_cores[0].f,  8,  "accumulator F") },
-    { HRDATAD (DP, m63f09_cores[0].dp, 8,  "direct page") },
-    { HRDATAD (DS, m63f09_cores[0].ds, 16, "direct segment (63F09)") },
+    { HRDATAD (PC, vshadow.pc, 32, "program counter") },
+    { HRDATAD (S,  vshadow.s,  32, "system stack pointer") },
+    { HRDATAD (U,  vshadow.u,  32, "user stack pointer") },
+    { HRDATAD (X,  vshadow.x,  32, "index register X") },
+    { HRDATAD (Y,  vshadow.y,  32, "index register Y") },
+    { HRDATAD (V,  vshadow.v,  32, "register V (32 bits in the 63F09 state)") },
+    { HRDATAD (A,  vshadow.a,  8,  "accumulator A") },
+    { HRDATAD (B,  vshadow.b,  8,  "accumulator B") },
+    { HRDATAD (E,  vshadow.e,  8,  "accumulator E") },
+    { HRDATAD (F,  vshadow.f,  8,  "accumulator F") },
+    { HRDATAD (DP, vshadow.dp, 8,  "direct page") },
+    { HRDATAD (DS, vshadow.ds, 16, "direct segment (63F09)") },
     { DRDATAD (ICOUNT, icount, 64, "instructions executed by every core since the start of the simulator"), REG_RO },
-    { HRDATAD (CC, m63f09_cores[0].cc, 8,  "condition codes EFHINZVC") },
-    { HRDATAD (MD, m63f09_cores[0].md, 8,  "mode: 01 native, 10 32 bits, 20 FPU") },
-    { HRDATAD (IMASK, m63f09_cores[0].imask, 24, "interrupt mask word (MD bits 31-8)") },
-    { HRDATAD (IRQLINES, m63f09_cores[0].irq_lines, 27, "asserted lines: bit 0 FIRQ, 1 IRQ, 2+i EIRQi") },
-    { HRDATAD (NMIPEND, m63f09_cores[0].nmi_pend, 1, "NMI latched") },
-    { HRDATAD (WAIT, m63f09_cores[0].wait, 2, "1 CWAI, 2 SYNC") },
-    { HRDATAD (SLOADED, m63f09_cores[0].s_loaded, 1, "S written (LDMD then traps)") },
+    { HRDATAD (CC, vshadow.cc, 8,  "condition codes EFHINZVC") },
+    { HRDATAD (MD, vshadow.md, 8,  "mode: 01 native, 10 32 bits, 20 FPU") },
+    { HRDATAD (IMASK, vshadow.imask, 24, "interrupt mask word (MD bits 31-8)") },
+    { HRDATAD (IRQLINES, vshadow.irq_lines, 27, "asserted lines: bit 0 FIRQ, 1 IRQ, 2+i EIRQi") },
+    { HRDATAD (NMIPEND, vshadow.nmi_pend, 1, "NMI latched") },
+    { HRDATAD (WAIT, vshadow.wait, 2, "1 CWAI, 2 SYNC") },
+    { HRDATAD (SLOADED, vshadow.s_loaded, 1, "S written (LDMD then traps)") },
     { NULL }
 };
 
@@ -633,6 +735,8 @@ MTAB cpu_mod[] = {
     { MTAB_XTD | MTAB_VDV | MTAB_VALR, 0, "CORES", "CORES=n", &cpu_set_cores, &cpu_show_cores, NULL,
       "Number of cores of the SoC, 1 to 8 (default 2, NCPUS of SoC.vhd)" },
     { MTAB_XTD | MTAB_VDV | MTAB_NMO, 1, "STATE", NULL, NULL, &cpu_show_cores, NULL, "Registers of every core" },
+    { MTAB_XTD | MTAB_VDV | MTAB_NMO | MTAB_SHP, 0, "VIEW", "VIEW={n|AUTO}", &cpu_set_view, &cpu_show_view, NULL,
+      "The core whose registers EXAMINE / DEPOSIT and EXAMINE -V see (0 by default ; AUTO : the core that stopped)" },
     { MTAB_XTD | MTAB_VDV | MTAB_NMO | MTAB_SHP, 0, "INTERLEAVE", "INTERLEAVE={INSTRUCTION|ACCESS|RANDOM}", &cpu_set_interleave,
       &cpu_show_interleave, NULL, "Where the cores interleave : between instructions (default), between bus accesses (by time, or at random)" },
     { MTAB_XTD | MTAB_VDV | MTAB_NMO, 0, NULL, "SEED", &cpu_set_seed, NULL, NULL,
@@ -735,6 +839,10 @@ static t_stat finish (m63f09_core_t *c, int r, int cycles, int32 *steps)
         sim_interval -= (int32) (low - sys_now);
         sys_now = low;
     }
+    if (c->whit) {                                      /* a watchpoint : the instruction is done, its time counted */
+        m63f09_cur = c->id;
+        return STOP_WATCH;
+    }
     if (m63f09_step_core == (int) c->id) {
         m63f09_step_core = -1;
         return SCPE_STEP;
@@ -756,6 +864,9 @@ t_stat sim_instr (void)
         steps = sim_step;
         sim_cancel_step ();
     }
+    view_in ();                                         /* the registers changed by DEPOSIT */
+    for (k = 0; k < m63f09_ncores; k++)
+        m63f09_cores[k].whit = 0;
 
     while (reason == SCPE_OK) {
         m63f09_core_t *c = NULL, *cand[M63_MAXCORES];
@@ -846,7 +957,7 @@ t_stat sim_instr (void)
 
                 cycles = 1;
                 r = m63f09_step (c, &cycles);
-                if (r || c->wait)
+                if (r || c->wait || c->whit)
                     break;
                 icount++;
                 c->spin = 0;
@@ -885,5 +996,6 @@ t_stat sim_instr (void)
                 reason = t;                             /* an error of the finished instruction comes first */
         }
     m63f09_co_drain = 0;
+    m63f09_view_sync ();
     return reason;
 }

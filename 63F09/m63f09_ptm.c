@@ -345,7 +345,7 @@ static t_stat ptm_reset (DEVICE *dptr)
     }
     sim_cancel (p->unit);
     m63f09_irq (M63_LINE_EIRQ + p->line, 0);
-    m63f09_io_register (k ? 0xFFFFED008ULL : 0xFFFFED000ULL, 8, ptm_rd, ptm_wr, p);
+    m63f09_io_register (k ? 0xFFFFED008ULL : 0xFFFFED000ULL, 8, ptm_rd, ptm_wr, p, k ? &ptm1_dev : &ptm0_dev);
     return SCPE_OK;
 }
 

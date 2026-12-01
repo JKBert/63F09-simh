@@ -80,7 +80,9 @@ const char *sim_stop_messages[SCPE_BASE] = {
     "Instruction not implemented (the instruction set starts with milestone M1)",
     "Nonexistent memory",
     "Branch to self (end of program)",
-    "CWAI/SYNC with no interrupt source"
+    "CWAI/SYNC with no interrupt source",
+    "Third page fault in a row (the hardware resets the core)",
+    "Watchpoint"
 };
 
 /* ELF ------------------------------------------------------------------------------------------------------------ */
@@ -178,7 +180,7 @@ static t_stat load_elf (const uint8 *f, size_t size)
     return SCPE_OK;
 }
 
-t_stat sim_load (FILE *fileref, CONST char *cptr, CONST char *fnam, int flag)
+static t_stat load_any (FILE *fileref, CONST char *cptr, CONST char *fnam, int flag)
 {
     uint8 *buf;
     long size;
@@ -277,4 +279,13 @@ t_stat fprint_sym (FILE *of, t_addr addr, t_value *val, UNIT *uptr, int32 sw)
 t_stat parse_sym (CONST char *cptr, t_addr addr, UNIT *uptr, t_value *val, int32 sw)
 {
     return SCPE_ARG;                                        /* no assembler: use the numeric forms */
+}
+
+/* LOAD : the registers shown by the CPU device follow what the loader changed */
+t_stat sim_load (FILE *fileref, CONST char *cptr, CONST char *fnam, int flag)
+{
+    t_stat r = load_any (fileref, cptr, fnam, flag);
+
+    m63f09_view_sync ();
+    return r;
 }

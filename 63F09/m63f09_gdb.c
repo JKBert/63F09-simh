@@ -27,7 +27,8 @@
    the core), the same rule as gdb, which takes it from the ELF it reads.
    Memory : the addresses of gdb are logical addresses of the selected core, through its MMU and its state, without any effect on the
    MMU ; only memory is read or written (never the register of a device) ; the ROM can be written.
-   Breakpoints : Z0/z0 use the breakpoints of SIMH (the code in memory is not changed).  Threads : one per core (thread k + 1 = core
+   Breakpoints : Z0/z0 use the breakpoints of SIMH (the code in memory is not changed) ; watchpoints Z2 (write), Z3 (read), Z4 (access) are
+   breakpoints of type W, R, R and W on each byte watched (logical addresses, stop after the instruction, reply watch/rwatch/awatch).  Threads : one per core (thread k + 1 = core
    k) ; s (step) runs one instruction of the selected core, c (continue) runs every core.  Ctrl-C from gdb stops the run.
    Stop replies : T05 (breakpoint, step, end of a program by bra *, Ctrl-C gives T02), T04 for an illegal instruction, T0B for an
    access where nothing answers ; with the thread of the core that stopped.
@@ -49,6 +50,9 @@ static SOCKET gsock = INVALID_SOCKET;
 static int gthread = -1;                                /* core selected by Hg (-1 : the one that stopped) */
 static int gcthread = -1;                               /* core selected by Hc */
 static int ginterrupted = 0;
+
+#define NWATCH  32
+static struct { uint32 a, len; int type; } gwatch[NWATCH];   /* watchpoints set by gdb (type 2, 3, 4), to name the one that stopped */
 
 static t_stat gdb_poll_svc (UNIT *uptr);
 UNIT gdb_unit = { UDATA (&gdb_poll_svc, 0, 0) };
@@ -267,7 +271,20 @@ static void stop_reply (char *o, t_stat r)
         sig = 4;
     else if (r == STOP_NXM)
         sig = 11;
-    sprintf (o, "T%02xthread:%x;", sig, m63f09_cur + 1);
+    o += sprintf (o, "T%02x", sig);
+    if (r == STOP_WATCH) {
+        const m63f09_core_t *c = &m63f09_cores[m63f09_cur];
+        uint32 a = c->waddr;
+        int i, type = c->whit == 'W' ? 2 : 3;
+
+        if (!wide_of (c))
+            a &= 0xFFFF;                                /* the address as gdb sees it */
+        for (i = 0; i < NWATCH; i++)                    /* an access watchpoint (Z4) on this address is named awatch */
+            if (gwatch[i].type == 4 && a - gwatch[i].a < gwatch[i].len)
+                type = 4;
+        o += sprintf (o, "%s:%x;", type == 2 ? "watch" : type == 3 ? "rwatch" : "awatch", a);
+    }
+    sprintf (o, "thread:%x;", m63f09_cur + 1);
 }
 
 /* Runs the simulator (continue, or one instruction of core k) ; returns the stop reason */
@@ -291,6 +308,7 @@ static t_stat serve (void)
     int n;
 
     gthread = gcthread = -1;
+    memset (gwatch, 0, sizeof (gwatch));
     for (;;) {
         const char *p;
         m63f09_core_t *c;
@@ -372,10 +390,40 @@ static t_stat serve (void)
         case 'z': {
             char *e;
             unsigned long type = strtoul (p, &e, 16);
-            uint32 a = (uint32) strtoul (e + 1, NULL, 16);
+            uint32 a = (uint32) strtoul (e + 1, &e, 16), len = (uint32) strtoul (e + 1, NULL, 16), i;
 
+            if (type >= 2 && type <= 4) {               /* watchpoints : one SIMH breakpoint per byte */
+                int32 sw = type == 2 ? SWMASK ('W') : type == 3 ? SWMASK ('R') : (SWMASK ('R') | SWMASK ('W'));
+                t_stat st = SCPE_OK;
+                int slot = -1;
+
+                if (len == 0 || len > 64) {
+                    strcpy (out, "E01");
+                    break;
+                }
+                for (i = 0; i < NWATCH; i++)
+                    if (in[0] == 'Z' ? (gwatch[i].type == 0 && slot < 0)
+                                     : (gwatch[i].type == (int) type && gwatch[i].a == a && gwatch[i].len == len))
+                        slot = (int) i;
+                if (slot < 0 && in[0] == 'Z') {
+                    strcpy (out, "E01");                /* too many */
+                    break;
+                }
+                for (i = 0; i < len && st == SCPE_OK; i++) {
+                    t_addr b = (t_addr) (wide_of (c) ? a + i : (0xFFFF0000u | ((a + i) & 0xFFFF)));
+
+                    st = (in[0] == 'Z') ? sim_brk_set (b, sw, 0, NULL) : sim_brk_clr (b, sw);
+                }
+                if (slot >= 0) {
+                    gwatch[slot].a = a;
+                    gwatch[slot].len = len;
+                    gwatch[slot].type = in[0] == 'Z' ? (int) type : 0;
+                }
+                strcpy (out, st == SCPE_OK ? "OK" : "E01");
+                break;
+            }
             if (type != 0 && type != 1)
-                break;                                  /* watchpoints : not supported (empty reply) */
+                break;                                  /* unknown type : empty reply */
             a = to_sim_pc (c, a);
             if (in[0] == 'Z')
                 strcpy (out, sim_brk_set ((t_addr) a, SWMASK ('E'), 0, NULL) == SCPE_OK ? "OK" : "E01");
@@ -476,6 +524,7 @@ static t_stat gdb_cmd (int32 flag, CONST char *cptr)
     sim_printf ("GDB: connected%s%s\n", peer ? " from " : "", peer ? peer : "");
     free (peer);
     r = serve ();
+    m63f09_view_sync ();                                /* gdb may have written registers */
     sim_close_sock (gsock);
     gsock = INVALID_SOCKET;
     sim_printf ("GDB: connection ended\n");

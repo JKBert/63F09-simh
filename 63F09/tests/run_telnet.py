@@ -44,12 +44,18 @@ def talk(port, text):
             time.sleep(0.2)
     if s is None:
         return b'', b''
-    time.sleep(0.5)
-    s.settimeout(0.5)
-    try:
-        banner = strip_iac(s.recv(4096))
-    except OSError:
-        banner = b''
+    s.settimeout(0.3)
+    raw, t0 = b'', time.time()                          # the banner : until it names the line and nothing more comes for 0.3 s
+    while time.time() - t0 < 10:
+        try:
+            d = s.recv(4096)
+        except OSError:
+            d = None
+        if d:
+            raw += d
+        elif b'ACIA' in raw:
+            break
+    banner = strip_iac(raw)
     s.sendall(text)
     got, t0 = b'', time.time()
     while time.time() - t0 < 10 and len(strip_iac(got)) < len(text):

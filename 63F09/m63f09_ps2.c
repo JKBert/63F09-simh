@@ -285,7 +285,7 @@ static t_stat ps2_reset (DEVICE *dptr)
         c->sending = 0;
     }
     ps2_irq ();
-    m63f09_io_register (PS2_BASE, 8, ps2_rd, ps2_wr, NULL);
+    m63f09_io_register (PS2_BASE, 8, ps2_rd, ps2_wr, NULL, &ps2_dev);
     return SCPE_OK;
 }
 

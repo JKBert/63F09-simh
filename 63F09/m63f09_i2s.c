@@ -440,7 +440,7 @@ static t_stat i2s_reset (DEVICE *dptr)
     i2s.div = 3;
     i2s.txthr = i2s.rxthr = 2048;
     i2s_irq ();
-    m63f09_io_register (I2S_BASE, 8, i2s_rd, i2s_wr, NULL);
+    m63f09_io_register (I2S_BASE, 8, i2s_rd, i2s_wr, NULL, &i2s_dev);
     return SCPE_OK;
 }
 

@@ -65,7 +65,7 @@ def handler(name, rti):
 
 
 def build(sub):
-    L = ['\t\tORG\t\t$FFFF0010', '\t\tLDMD\t#$31', '\t\tJMP\t\t>MAIN', '']
+    L = ['\t\tORG\t\t$FFFF0010', '\t\tLDMD\t#$31', '\t\tENI', '\t\tORCC\t#$50', '\t\tJMP\t\t>MAIN', '']
     L += ['\t\tORG\t\t$FFFF0100'] + handler('H_SWI', True) + ['\t\tORG\t\t$FFFF0140'] + handler('H_SWI2', True)
     L += ['\t\tORG\t\t$FFFF0180'] + handler('H_SWI3', True) + ['\t\tORG\t\t$FFFF01C0'] + handler('H_TRAP', False)
     L += ['', '\t\tORG\t\t$FFFF1000', 'MAIN\t\tLDS\t\t#$FFFD0000']

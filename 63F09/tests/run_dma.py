@@ -110,7 +110,7 @@ test('chaining with an invalid second transfer (cause 4)',
      setup_ctrl(mem=(E, E + 0x4000)) + prog_ch(0, E + SRC0, E + DST0, 20, chain=True, nxt=(E + 0x5000, E + 0x100, 8)) + wait_ch(0),
      ma(lambda m: copy(m, SRC0, DST0, 20)), {0: 0x44})
 
-PRELUDE = ('\t\tORG\t\t$FFFF0010\n\t\tLDMD\t#$31\n\t\tLDS\t\t#$FFFD0000\n'
+PRELUDE = ('\t\tORG\t\t$FFFF0010\n\t\tLDMD\t#$31\n\t\tENI\n\t\tORCC\t#$50\n\t\tLDS\t\t#$FFFD0000\n'
            '\t\tLDX\t\t#$%08X\n\t\tCLRB\nF1\t\tSTB\t\t,X+\n\t\tINCB\n\t\tCMPX\t#$%08X\n\t\tBNE\t\tF1\n'
            '\t\tLDX\t\t#$%08X\n\t\tLDA\t\t#$EE\nF2\t\tSTA\t\t,X+\n\t\tCMPX\t#$%08X\n\t\tBNE\t\tF2\n' % (SRC0, SRC0 + SIZE, DST0, DST0 + SIZE))
 VECT = '\t\tORG\t\t$FFFFFFC0\n' + '\n'.join('\t\tFDB\t\t%s' % ('$0010' if i == 0x1f else '$0000') for i in range(32)) + '\n\t\tEND\n'
