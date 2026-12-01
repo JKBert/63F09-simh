@@ -12,7 +12,7 @@ import os, re, subprocess, sys, tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 SIM = os.path.join(HERE, '..', '..', 'BIN', 'm63f09')
 A09 = os.path.expanduser('~/cvs/gcc/binutils-gdb/test/a09_reference/a09')
-EMU = os.path.expanduser('~/cvs/gcc/github/63F09-emulator/build/soc63f09')
+EMU = os.environ.get('SOC63F09') or os.path.expanduser('~/cvs/gcc/github/63F09-emulator/build/soc63f09')
 CONV = os.path.join(HERE, '..', 'tools', 's09_to_elf.py')
 RES = 0xFFFFC0400
 STRIDE = 128

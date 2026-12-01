@@ -12,7 +12,7 @@ import glob, json, os, re, subprocess, sys, tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 SIM = os.environ.get('M63F09_SIM') or os.path.join(HERE, '..', '..', 'BIN', 'm63f09')
 A09 = os.path.expanduser('~/cvs/gcc/binutils-gdb/test/a09_reference/a09')
-EMU = os.path.expanduser('~/cvs/gcc/github/63F09-emulator/build/soc63f09')
+EMU = os.environ.get('SOC63F09') or os.path.expanduser('~/cvs/gcc/github/63F09-emulator/build/soc63f09')
 CONV = os.path.join(HERE, '..', 'tools', 's09_to_elf.py')
 REG = os.path.expanduser('~/vhdl/63F09/regress')
 names = [a for a in sys.argv[1:] if not a.startswith('-')]

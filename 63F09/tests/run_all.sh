@@ -1,8 +1,11 @@
 #!/bin/sh
-# run_all.sh : every oracle of the 63F09 simulator, one line of summary each (about 10 minutes).  Run from anywhere.
+# run_all.sh : every oracle of the 63F09 simulator, one line of summary each (about 20 minutes).  Run from anywhere.
 # The line is the last one printed by the oracle ; when the oracle exits with an error, its exit code and its lines that say FAIL (or
 # that are not OK) follow, so that a failure in the middle of an oracle is never hidden by a last line that says OK.
 cd "$(dirname "$0")" || exit 1
+# The reference: the RTL emulator built from the current VHDL tree (the oracles that compare with the RTL read SOC63F09).
+SOC63F09=${SOC63F09:-$HOME/cvs/gcc/work_63f09/install_20261130/soc63f09.rtl}
+export SOC63F09
 one()
 {
   out=$("$@" 2>&1)
@@ -17,5 +20,6 @@ for t in run_isa run_wide run_misc run_exc run_exc16 run_irq run_acia run_dma ru
   printf '%-10s ' $t; one python3 $t.py
 done
 printf '%-10s ' run_shn; one python3 run_shn.py
+printf '%-10s ' run_oqvw; one python3 run_oqvw.py
 for s in 1 2; do printf 'run_fpu %s ' $s; one python3 run_fpu.py 600 $s; done
 for s in 1 2; do printf 'run_fpu2 %s ' $s; one python3 run_fpu2.py 300 $s; done

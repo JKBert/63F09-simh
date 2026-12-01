@@ -444,6 +444,7 @@ quand le RTL peut les jouer. **M1 est fonctionnellement terminé** : les 546 mn�
 | `run_ptm.py` | PTM 63F40 : registre de transfert, modes, prédiviseur, interruption | 16 / 16 à 1 près (`--rtl`) |
 | `run_ctxeng.py` | moteur et magasin de contextes, `SPILL`/`FILL` | identiques (`--rtl`) |
 | `run_sleep.py` | SLEEP (modes, minuterie, masque, reverrouillage) et `SYNC` après des interruptions masquées | identiques (`--rtl`, `sleep.s` et `sync.s`) |
+| `run_oqvw.py` | arithmétique sur W, Q, V, O (tous les modes) et `SEXW` ; pas de `,R+` `,R++` `,-R` `,--R` et `[,R++]` `[,--R]` sur 1, 2, 4 et 8 octets (X, Y, U) ; `PSHS`/`PSHU`/`PULS`/`PULU` avec DS, V, E, F, W, Q, O | 1 784 / 1 784 (RTL du 2026-12-01, après correction de `ASLV`/`LSLV`, `BITW` direct, `ADDV`... direct) |
 
 Mesuré : **43 MIPS** sur une boucle serrée. Programmes GCC exécutés : `gcc-16.2.0/test/soc_hello.c` (`counter = $61`, comme `soc63f09`), `newlib_hello` (`iprintf`), `hello.c` complet (`puts` + `printf`).
 
@@ -466,7 +467,14 @@ Mesuré : **43 MIPS** sur une boucle serrée. Programmes GCC exécutés : `gcc-1
    `lock.s` (`$07D0` avec `LOCK`, `$047D`/`$0472`/... sans, même graine = même résultat). `ACCESS` ne montre pas les lectures coupées de
    `tear.s` (déphasage fixe de deux boucles régulières) : c'est `RANDOM` qui explore. Aide aux essais : la variable d'environnement
    `M63F09_INTERLEAVE=ACCESS` ou `RANDOM[:graine]` donne le mode par défaut (toute la suite a été rejouée ainsi).
-4. **Validations manquantes** : arithmétique ordinaire sur `O`, `V`, `Q`, `W` ; formes `,R++`/`,--R` avec les pas 1/2/4/8 sur `LDO`/`STO` ; la pile `PSH`/`PUL` avec `DS`, `V`, `E`, `F` dans tous les sens.
+4. **Validations** : faites le 2026-12-01 (`run_oqvw.py`, 1 784 cas). Le simulateur était juste partout ; l'oracle a trouvé trois défauts de
+   décodage du VHDL, corrigés dans `rtl/63F09.vhd` (non commité) : `ASLV`/`LSLV` calculaient les drapeaux sur 16 bits (`ALU_WIDTH_16`),
+   `BITW` direct lisait l'octet d'adresse comme une donnée (`IMMEDIATE8` au lieu de `DIRECT8`), `ADDV`/`SUBV`/`CMPV`/`ADCV`/`SBCV` direct ne
+   lisaient qu'un octet de l'opérande (`DIRECT8_MODE_READ_STATE` au lieu de `DIRECT32_MODE_READ_STATE`). **Référence RTL** : `run_all.sh`
+   exporte `SOC63F09` = l'émulateur construit depuis `rtl/` (`~/cvs/gcc/work_63f09/install_20261130/soc63f09.rtl`) ; jusque-là les oracles
+   comparaient à l'émulateur du 18 novembre (`63F09-emulator/build`), qui ne voyait pas les changements du DMC faits depuis : `run_isa`
+   contre le RTL actuel a révélé un défaut de lecture anticipée du DMC (8 cas, un octet servi pour l'adresse suivante), voir binutils
+   `CLAUDE.md` révision 114.
 5. **Temps** : `sim_interval` est décrémenté du minimum de cycles de la table ; pas de `FUSE`, pas de cache DMC, pas de contention de bus ; les instructions FPU utilisent les cycles de la table (mesurés en RTL).
 6. **Outillage** : fait le 2026-11-30 : `SET CPU HISTORY=n` / `SHOW CPU HISTORY[=n]` (cœur, cycles, PC, registres après l'instruction,
    instruction lue avant), message d'arrêt avec le cœur, le PC et l'instruction (`sim_vm_fprint_stopped`), `EXAMINE -V` = adresse logique du
