@@ -362,7 +362,7 @@ répertoires supprimés : les résoudre par `git rm`.
   - **PIA 63F21** (`m63f09_pia.c`, un périphérique `PIA` à cinq unités, `$FFFEF000 + 2n`, EIRQ19-16 et EIRQ8) : registres, drapeaux de `C1`/`C2`, interruption,
     modes de `C2` (sortie, dialogue ; l'impulsion du mode 101 est comptée, `C2` reste à 1) ; broches par `SET PIAn PINS=`/`C1=`/`C2=`. `run_pia.py --rtl` : 13 valeurs
     identiques au RTL, `C1`/`C2` pilotés par `--pins` en suivant la phase affichée sur `PA3`-`PA0`.
-  - **Page de contrôle de l'AMC** (`m63f09_amc.c`, `$FFFE1000`) : quatre fenêtres, copies d'ombre, `LINK_STATUS`/`LINK_CTRL` (`LINK_EN` reste à 0) ; aiguillage des accès
+  - **Page de contrôle de l'AMC** (`m63f09_amc.c`, `$FFFE1000`) : quatre fenêtres, copies d'ombre, `LINK_STATUS`/`LINK_CTRL` (`LINK_EN` reste à 0 ; **bit 2 = ACIA1 vers son port extérieur**, voir ci-dessous) ; aiguillage des accès
     externes (`map_byte`, `m63f09_read8`/`write8` de `m63f09_cpu.c`, donc aussi le DMA) : fenêtre octet vers les mémoires `SET AMC EXT8=BASE:SIZE`, sans mémoire `$FF` et
     écriture perdue (comme le RTL) ; fenêtre `W64` ou hors fenêtre vers `EXTMEM`. `run_amc.py --rtl` : 17 octets identiques. Non modélisés : `ATT`, `B8`, le temps.
   - **NOR du côté octet** (`m63f09_amc.c`, une seule, `SET AMC NOR=BASE:SIZE`, `NORFILE=`, `NORPROG=`, `NORERASE=`) : modèle de l'émulateur (`src/soc/nor.c`, `--nor`) :
@@ -410,6 +410,12 @@ répertoires supprimés : les résoudre par `git rm`.
     la connexion) ; ACIA0 attachée : la console reste à SCP (scrutée pour Ctrl-E et `SET PS2 CONSOLE`, les touches ne vont plus à
     l'ACIA) ; l'ACIA1 a maintenant une unité de scrutation ; `SHOW ACIAn CONNECTIONS|STATISTICS`, `SET ACIAn DISCONNECT`. Essai
     `run_telnet.py` (`acia/echo.s`). Un caractère reçu pendant un sommeil de mode 2 ou 3 réveille le SoC et se perd (ACIA1 : bit 3).
+  - **Multiplexeur de l'ACIA1** (propriétaire, 2026-12-01 ; bit 2 de `LINK_CTRL`, `$FFFE1021`, commit `dec408c3`) : 0 (valeur au reset) = l'ACIA1 va vers
+    le compagnon, 1 = vers son port extérieur. Le compagnon n'est pas simulé : bit à 0, un caractère envoyé par l'ACIA1 est perdu et rien n'est reçu (ce qui arrive sur la
+    connexion `ATTACH ACIA1` est jeté) ; bit à 1, `ATTACH ACIA1 port` se comporte comme avant. **Changement de comportement** : un programme qui utilisait l'ACIA1
+    attachée doit maintenant mettre le bit à 1. Fonction `m63f09_acia1_ext()` (`m63f09_amc.c`, déclarée dans `m63f09_defs.h`). Le RTL : arbre privé
+    `work_63f09/acia1_mux_20261201` (pas encore dans le `rtl/` du propriétaire) ; même relecture du bit (`$04` puis `$00`) que l'émulateur RTL avec `--acia1-ext`.
+    `run_amc.py` et `run_acia.py` inchangés et verts.
   - **Mémoire externe à sa vraie place** (remarque du propriétaire) : `SET CPU EXTMEM=n` la met à `$0:0000:0000` ; `SET CPU EXTBASE=hex` la déplace (les essais, qui
     tournent sans MMU, mettent `F00000000`, là où lit un cœur sans MMU) ; `LOAD -P` charge un ELF à ses adresses physiques au-dessous de 4 Go (programme de la mémoire
     externe que la MMU placera). L'émulateur RTL garde `--ext 0xF00000000:...` par défaut (même commodité d'essai).
@@ -524,5 +530,6 @@ Mesuré : **43 MIPS** sur une boucle serrée. Programmes GCC exécutés : `gcc-1
 - Chaque nouveau fichier source du port porte la ligne de copyright « Dr. BERTRAND Joël » et Claude, ajoutée à la création.
 - Ne pas modifier les fichiers amont sauf le `makefile` (quelques lignes), pour garder la fusion avec `simh/simh` simple. Exception
   acceptée par le propriétaire (2026-11-30) : `sim_timer.c`, étalonnage de la ROM rendu paresseux (une ligne retirée, trois ajoutées).
-- Construire avec `make -j5 m63f09`. Fichiers durables sous `~/cvs/gcc` (jamais dans `/tmp`).
+- Construire avec `echo n | make -j5 m63f09` : sans `echo n`, la question sur les paquets (`libpcre3-dev`/`libedit-dev`) bloque `make` en tâche de fond (vécu le
+  2026-12-01, six heures perdues). Fichiers durables sous `~/cvs/gcc` (jamais dans `/tmp`).
 - Un travail lourd à la fois ; ne pas lancer de simulation VHDL en parallèle d'une qualification en cours.
