@@ -37,6 +37,10 @@
    connects with telnet localhost port ; SHOW ACIAn CONNECTIONS, STATISTICS) ; ACIA0 then leaves the console to SCP (the keys typed
    at the console go nowhere, Ctrl-E still works), DETACH comes back to the console.  The characters keep the rate of the
    programmed baud rate in both directions ; a character sent with nobody connected is lost, as on an unplugged line.
+   FIFO extension (XSEL = A(3) for the ACIA0, A(4) for the ACIA1, SoC.vhd) : eight registers at $FFFEE008 and $FFFEE010.  FCTL (FEN,
+   AFE, TOEN, RXFL, TXFL), RXTRIG, TXTRIG, RTSMARK, RXLEVEL, TXLEVEL, FSTAT.  With FEN = 1, two FIFOs of 32 characters ; with AFE,
+   RTS_n raised at RTSMARK characters holds the input (CTS_n is always asserted here).  The time-out (four character times) is seen at
+   the next poll of the input.
    The interrupt output is wired to the core: ACIA0 to EIRQ23, ACIA1 to EIRQ22 (SoC.vhd), a level.
    Not reproduced: the exact phase of the baud clock (the wait for TDRE after a write is 0 to 1 bit time on the RTL, half a bit here), and the
    absolute time scale, which was not calibrated against the RTL.
@@ -69,10 +73,11 @@ static int telnet (int line)
 
 typedef struct {
     uint8  ctrl;
-    uint8  rx;
-    uint8  rx_full;
-    uint8  tx_busy;                                     /* the data register is full (TDRE low) */
-    uint8  txd;                                         /* the byte waiting in the data register */
+    uint8  rx[32], rxh, rxn;                            /* the receive FIFO ; one place without FEN */
+    uint8  tx[32], txh, txn;                            /* the data register, or the transmit FIFO, not yet in the shifter */
+    uint8  last;                                        /* what a read of an empty receiver gives */
+    uint8  fctl, rxtrig, txtrig, rtsmark, rts;          /* the extension ; rts : RTS_n raised by AFE */
+    double rxtime;                                      /* arrival of the last character */
     uint8  shifting;                                    /* the shift register is sending a character */
     uint16 div;
     uint8  overrun;
@@ -89,14 +94,77 @@ static int32 bit_cycles (const acia_t *a)
     return (int32) (c < 1 ? 1 : c > 0x03FFFFFF ? 0x03FFFFFF : c);
 }
 
+#define F_FEN   0x01
+#define F_AFE   0x02
+#define F_TOEN  0x04
+
+static int depth (const acia_t *a)
+{
+    return (a->fctl & F_FEN) ? 32 : 1;
+}
+
+static int rx_level_reached (const acia_t *a)
+{
+    int trig = (a->fctl & F_FEN) && a->rxtrig ? a->rxtrig : 1;
+
+    return a->rxn >= trig;
+}
+
+static int rx_timed_out (const acia_t *a)
+{
+    return (a->fctl & (F_FEN | F_TOEN)) == (F_FEN | F_TOEN) && a->rxn
+           && sim_gtime () - a->rxtime >= 40.0 * bit_cycles (a);
+}
+
+static int tx_level_reached (const acia_t *a)
+{
+    return (a->fctl & F_FEN) ? a->txn <= a->txtrig : !a->txn;
+}
+
+static void rts_update (acia_t *a)
+{
+    if ((a->fctl & (F_FEN | F_AFE)) != (F_FEN | F_AFE))
+        a->rts = 0;
+    else if (a->rxn >= a->rtsmark)
+        a->rts = 1;
+    else if (a->rxn + 8 <= a->rtsmark)
+        a->rts = 0;
+}
+
+static void rx_push (acia_t *a, uint8 c)
+{
+    if (a->rxn == depth (a)) {                          /* the oldest one is lost */
+        a->overrun = 1;
+        a->rxh = (a->rxh + 1) & 31;
+        a->rxn--;
+    }
+    a->rx[(a->rxh + a->rxn) & 31] = c;
+    a->rxn++;
+    a->rxtime = sim_gtime ();
+    rts_update (a);
+}
+
+static uint8 rx_pop (acia_t *a)
+{
+    if (a->rxn) {
+        a->last = a->rx[a->rxh];
+        a->rxh = (a->rxh + 1) & 31;
+        a->rxn--;
+        rts_update (a);
+    }
+    a->overrun = 0;
+    return a->last;
+}
+
 static uint8 acia_status (const acia_t *a)
 {
     uint8 st = 0;
 
-    if (a->rx_full) st |= ACIA_RDRF;
-    if (!a->tx_busy) st |= ACIA_TDRE;
+    if (a->rxn) st |= ACIA_RDRF;
+    if (a->txn < depth (a)) st |= ACIA_TDRE;
     if (a->overrun) st |= ACIA_OVRN;
-    if (((a->ctrl & 0x80) && a->rx_full) || (((a->ctrl & 0x60) == 0x20) && !a->tx_busy))
+    if (((a->ctrl & 0x80) && (rx_level_reached (a) || rx_timed_out (a)))
+        || (((a->ctrl & 0x60) == 0x20) && tx_level_reached (a)))
         st |= ACIA_IRQ;
     return st;
 }
@@ -116,7 +184,7 @@ static int acia_rd (void *ctx, uint32 off, uint8 *val)
 
     switch (off & 3) {
         case 0:  *val = acia_status (a); break;
-        case 1:  *val = a->rx; a->rx_full = 0; a->overrun = 0; break;
+        case 1:  *val = rx_pop (a); break;
         case 2:  *val = (uint8) (a->div >> 8); break;
         default: *val = (uint8) a->div; break;
     }
@@ -133,8 +201,9 @@ static int acia_wr (void *ctx, uint32 off, uint8 val)
         case 0:
             if ((val & 3) == 3) {                       /* master reset: the divisor is not touched */
                 a->ctrl = 0;
-                a->rx_full = 0;
-                a->tx_busy = 0;
+                a->rxn = 0;
+                a->txn = 0;
+                a->rts = 0;
                 a->shifting = 0;
                 a->overrun = 0;
                 sim_cancel (&d->units[0]);
@@ -142,8 +211,10 @@ static int acia_wr (void *ctx, uint32 off, uint8 val)
                 a->ctrl = val;
             break;
         case 1:
-            a->txd = val;
-            a->tx_busy = 1;
+            if (a->txn == depth (a))
+                a->txn--;                               /* replaces the one that waits (the last) */
+            a->tx[(a->txh + a->txn) & 31] = val;
+            a->txn++;
             if (!a->shifting)
                 sim_activate_abs (&d->units[0], bit_cycles (a) / 2 + 1);
             break;
@@ -158,25 +229,76 @@ static int acia_wr (void *ctx, uint32 off, uint8 val)
     return 0;
 }
 
+/* The FIFO registers */
+static int fifo_rd (void *ctx, uint32 off, uint8 *val)
+{
+    acia_t *a = (acia_t *) ctx;
+
+    switch (off & 7) {
+        case 0:  *val = a->fctl; break;
+        case 1:  *val = a->rxtrig; break;
+        case 2:  *val = a->txtrig; break;
+        case 3:  *val = a->rtsmark; break;
+        case 4:  *val = a->rxn; break;
+        case 5:  *val = a->txn; break;
+        case 6:
+            *val = (uint8) ((rx_level_reached (a) ? 0x01 : 0) | (rx_timed_out (a) ? 0x02 : 0) | (tx_level_reached (a) ? 0x04 : 0)
+                            | (!a->txn && !a->shifting ? 0x08 : 0) | (a->rxn == depth (a) ? 0x10 : 0)
+                            | (a->txn == depth (a) ? 0x20 : 0) | (a->rts ? 0x40 : 0));
+            break;
+        default: *val = 0; break;
+    }
+    return 0;
+}
+
+static int fifo_wr (void *ctx, uint32 off, uint8 val)
+{
+    acia_t *a = (acia_t *) ctx;
+
+    switch (off & 7) {
+        case 0:
+            if ((val ^ a->fctl) & F_FEN) {              /* the circuit is idle : both sides start empty */
+                a->rxn = 0;
+                a->txn = 0;
+            }
+            a->fctl = val & (F_FEN | F_AFE | F_TOEN);
+            if (val & 0x08)
+                a->rxn = 0;
+            if (val & 0x10)
+                a->txn = 0;
+            break;
+        case 1:  a->rxtrig = val & 63; break;
+        case 2:  a->txtrig = val & 63; break;
+        case 3:  a->rtsmark = val & 63; break;
+        default: break;
+    }
+    rts_update (a);
+    acia_irq (a);
+    return 0;
+}
+
 /* Unit 0 is the transmitter: it moves the data register to the shift register and ends the character.  Unit 1 polls the input :
    the console keyboard (ACIA0) or the telnet connection (ACIA0 or ACIA1 attached). */
 #define KBD_POLL_CYCLES 200000
 
 static void tx_start (acia_t *a, int line, UNIT *uptr)
 {
-    a->tx_busy = 0;                                     /* the data register is free again */
+    uint8 txd = a->tx[a->txh];
+
+    a->txh = (a->txh + 1) & 31;                         /* a place is free again */
+    a->txn--;
     a->shifting = 1;
     acia_irq (a);
     if (telnet (line) && (line == 0 || m63f09_acia1_ext ())) {
-        tmxr_putc_ln (&acia_ldsc[line], a->txd);       /* lost when nobody is connected */
+        tmxr_putc_ln (&acia_ldsc[line], txd);       /* lost when nobody is connected */
         tmxr_poll_tx (&acia_desc[line]);
     }
     else if (line == 0)
-        sim_putchar (a->txd);
+        sim_putchar (txd);
     else if (!m63f09_acia1_ext ()) {                    /* to the debug master of the companion */
         uint32 n = ((a->ctrl & 3) == 0) ? 1 : ((a->ctrl & 3) == 1) ? 16 : 64;
 
-        m63f09_comp_dbg_rx (a->txd, M63_SYSCLK_HZ / (((uint32) a->div + 1) * n));
+        m63f09_comp_dbg_rx (txd, M63_SYSCLK_HZ / (((uint32) a->div + 1) * n));
         if (m63f09_comp_dbg_pending ())
             sim_activate_abs (&acia1_units[1], 20 * bit_cycles (a));
     }
@@ -190,7 +312,7 @@ static t_stat acia_tx_svc (UNIT *uptr)
 
     if (a->shifting)                                    /* the character has been sent */
         a->shifting = 0;
-    if (a->tx_busy)                                     /* a byte is waiting: it enters the shift register */
+    if (a->txn)                                         /* a byte is waiting: it enters the shift register */
         tx_start (a, line, uptr);
     return SCPE_OK;
 }
@@ -227,7 +349,7 @@ static t_stat acia_kbd_svc (UNIT *uptr)
 
     if (line == 0) {                                    /* the console : always polled (Ctrl-E, SET PS2 CONSOLE) */
         c = sim_poll_kbd ();
-        if (c < SCPE_KFLAG && c != SCPE_STOP && !a->rx_full && !telnet (0)) {  /* the pipe waits for the receiver */
+        if (c < SCPE_KFLAG && c != SCPE_STOP && a->rxn < depth (a) && !a->rts && !telnet (0)) {  /* the pipe waits for the receiver */
             int ch = stdin_char ();
 
             if (ch >= 0)
@@ -253,14 +375,14 @@ static t_stat acia_kbd_svc (UNIT *uptr)
             while (tmxr_getc_ln (&acia_ldsc[line]) & TMXR_VALID)
                 ;
         }
-        else if (!a->rx_full) {                         /* a character is taken when the receiver is empty : the others wait */
+        else if (a->rxn < depth (a) && !a->rts) {                         /* a character is taken when the receiver is empty : the others wait */
             int32 t = tmxr_getc_ln (&acia_ldsc[line]);
 
             if (t & TMXR_VALID)
                 c = (t_stat) (t & 0xFF) | SCPE_KFLAG;
         }
     }
-    if (line == 1 && !m63f09_acia1_ext () && !a->rx_full) {    /* the response of the debug master (held by RTS_n) */
+    if (line == 1 && !m63f09_acia1_ext () && a->rxn < depth (a) && !a->rts) {    /* the response of the debug master (held by RTS_n) */
         int ch = m63f09_comp_dbg_tx ();
 
         if (ch >= 0)
@@ -271,15 +393,14 @@ static t_stat acia_kbd_svc (UNIT *uptr)
         return SCPE_OK;
     }
     if (c >= SCPE_KFLAG) {
-        if (a->rx_full)
-            a->overrun = 1;
-        a->rx = (uint8) (c & 0xFF);
-        a->rx_full = 1;
+        rx_push (a, (uint8) (c & 0xFF));
         acia_irq (a);
         next = 10 * bit_cycles (a);                     /* the next character cannot come before the end of this one */
         if (next < KBD_POLL_CYCLES)
             next = KBD_POLL_CYCLES;
     }
+    if (a->fctl & F_TOEN)
+        acia_irq (a);                                   /* the time-out */
     if (line == 1 && !m63f09_acia1_ext () && m63f09_comp_dbg_pending ())
         next = 10 * bit_cycles (a);
     sim_activate (uptr, next);
@@ -310,8 +431,11 @@ static t_stat acia_reset (DEVICE *dptr)
 
     memset (a, 0, sizeof (*a));
     a->div = 0xFFFF;
+    a->rxtrig = 1;
+    a->rtsmark = 24;
     m63f09_irq (M63_LINE_EIRQ + 23 - line, 0);
     m63f09_io_register (line ? 0xFFFFEE004ULL : 0xFFFFEE000ULL, 4, acia_rd, acia_wr, a, line ? &acia1_dev : &acia0_dev);
+    m63f09_io_register (line ? 0xFFFFEE010ULL : 0xFFFFEE008ULL, 8, fifo_rd, fifo_wr, a, line ? &acia1_dev : &acia0_dev);
     sim_cancel (&dptr->units[0]);
     sim_cancel (&dptr->units[1]);
     sim_activate_abs (&dptr->units[1], KBD_POLL_CYCLES);
@@ -342,8 +466,8 @@ REG acia0_reg[] = {
     { HRDATAD (CTRL, acia[0].ctrl, 8, "control register") },
     { HRDATAD (DIV, acia[0].div, 16, "divisor of SYSCLK") },
     { HRDATAD (RX, acia[0].rx, 8, "received byte") },
-    { FLDATAD (RXFULL, acia[0].rx_full, 0, "receive data ready") },
-    { FLDATAD (TXBUSY, acia[0].tx_busy, 0, "data register full (TDRE low)") },
+    { HRDATAD (RXLEVEL, acia[0].rxn, 6, "characters received and not read") },
+    { HRDATAD (TXLEVEL, acia[0].txn, 6, "characters waiting to be sent") },
     { FLDATAD (SHIFTING, acia[0].shifting, 0, "shift register busy") },
     { NULL }
 };
@@ -351,8 +475,8 @@ REG acia1_reg[] = {
     { HRDATAD (CTRL, acia[1].ctrl, 8, "control register") },
     { HRDATAD (DIV, acia[1].div, 16, "divisor of SYSCLK") },
     { HRDATAD (RX, acia[1].rx, 8, "received byte") },
-    { FLDATAD (RXFULL, acia[1].rx_full, 0, "receive data ready") },
-    { FLDATAD (TXBUSY, acia[1].tx_busy, 0, "data register full (TDRE low)") },
+    { HRDATAD (RXLEVEL, acia[1].rxn, 6, "characters received and not read") },
+    { HRDATAD (TXLEVEL, acia[1].txn, 6, "characters waiting to be sent") },
     { FLDATAD (SHIFTING, acia[1].shifting, 0, "shift register busy") },
     { NULL }
 };

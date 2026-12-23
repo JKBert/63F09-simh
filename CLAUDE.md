@@ -572,5 +572,14 @@ compagnon, `LINK_EN` reste à 0).
   (code d'usage HID, sans fenêtre ; `KEY` serait pris pour `KEYBOARD`). Pas de périphérique isochrone (`iTD`, `siTD` : `XactErr`), ni `PING`,
   ni erreurs de bus. Essai `tests/run_comp_usb.py` (24 contrôles). Le chemin fenêtre → USB n'est pas essayé de bout en bout (PS/2 seul).
 - **Reste** : le temps des opérations.
+
+**Écran : dessin limité par son coût** (2026-12-23) : dessiner 1920x1080 à chaque trame prenait plus d'une trame d'hôte, l'étalonnage de SCP
+rapprochait alors les trames et la simulation n'avançait plus (6 400 instructions/s, console muette). Après un dessin, le suivant attend
+trois fois sa durée (`screen_refresh`, `m63f09_gfx.c`) : la fenêtre peut donc retarder d'une fraction de seconde sur la mémoire d'image.
+
+**ACIA, FIFO du 63F50** (2026-12-23) : les huit registres d'extension (`$FFFEE008`, `$FFFEE010`) sont modélisés (FIFO de 32 caractères,
+seuils, délai, `AFE` : `RTS_n` retient l'entrée ; `CTS_n` toujours actif). Sans eux, un programme qui écrivait `FCTL` arrêtait le
+simulateur (« Nonexistent memory »). Essayés par `tests/run_settings.py` du moniteur (`FEN` et `AFE`) et les essais série ; pas comparés à
+l'émulateur RTL.
 - Le `makefile` demande la vidéo pour `m63f09` ; après un changement de drapeaux, `rm BIN/m63f09` (make ne reconstruit pas seul).
 

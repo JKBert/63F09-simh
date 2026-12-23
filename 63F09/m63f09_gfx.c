@@ -231,6 +231,21 @@ static double frame_us (int blank)
     return us < 100.0 ? 100.0 : us;
 }
 
+/* A large picture costs more host time than a frame lasts : drawn at each frame, it starves the simulation, the calibration of SCP
+   then finds a slow machine and schedules the frames closer and closer (the console stops answering).  The next drawing waits
+   three times what the last one has cost : a small picture is still drawn at each frame. */
+static void screen_refresh (void)
+{
+    static uint32 next = 0;
+    uint32 t0 = sim_os_msec (), t1;
+
+    if ((int32) (t0 - next) < 0)
+        return;
+    screen_draw ();
+    t1 = sim_os_msec ();
+    next = t1 + 3 * (t1 - t0);
+}
+
 static t_stat gfx_svc (UNIT *uptr)
 {
     g.vblank = !g.vblank;
@@ -238,7 +253,7 @@ static t_stat gfx_svc (UNIT *uptr)
         g.frame++;
         g.irq_pend = 1;
         gfx_irq ();
-        screen_draw ();
+        screen_refresh ();
     }
     sim_activate_after_d (uptr, frame_us ((int) g.vblank));
     return SCPE_OK;
