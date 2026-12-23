@@ -167,7 +167,7 @@ section « M1 : état et reste à faire » plus bas décrit donc le jeu d'instru
 | M4 | FPU | `dir_fnma`, tests FPU de `regress`, `test/fpu_*` | **fait, avec M1** : `run_fpu`, `run_fpu2`, `run_fpu_edge` |
 | M5 | SMP, BAC, `HALT`/`DMA`, tous les périphériques | tests `dir_*` fonctionnels (sans les critères de cache) | **fait** (2026-11-30) : SMP (entrelacement `INSTRUCTION`/`ACCESS`/`RANDOM`), BAC (arrêt et relance des cœurs, SLEEP), DMA 63F44 et moteur de contextes, ACIA0/1, PTM0/1, PIA0-4, chien de garde, page de l'AMC et NOR, SPI (MRAM, RTC), TWI, PS/2, Ethernet, I2S ; essais de `run_all.sh`. Ce qui manque encore : « Reste à faire » n° 2 |
 | M6 | stub gdb | `gdb` + `m6809-tdep` : point d'arrêt réellement atteint (jamais testable jusqu'ici) | **fait** (2026-11-30, commande `GDB`) : arrêts, registres (FPU comprise), pile, variables, `finish`, un thread par cœur ; points d'observation le 2026-12-01 ; essai `run_gdb.py` |
-| M7 | compagnon : écran, réseau, audio | selon la spécification du FPGA | pas commencé |
+| M7 | compagnon : écran, réseau, audio | selon la spécification du FPGA | commencé le 2026-12-23 (socle et écran), voir « Compagnon » |
 | M8 | systèmes (FLEX9, UniFLEX, NetBSD) | démarrage | pas commencé |
 
 **Méthode de validation** (prévoir dès M1) : un script `tools/diff_rtl.py` lance le **même ELF** dans SIMH et dans
@@ -236,6 +236,10 @@ une fois le squelette 63F09 en place : `VAX`, `PDP11`, `AltairZ80`, puis `swtp68
 compile et tourne ; répondre `n` à la question sur `libpcre3-dev`/`libedit-dev` (inutile : PCRE et EditLine sont chargés à
 l'exécution par `dlopen`, `EXPECT` fonctionne). Les fusions avec l'amont produiront des conflits « modifié/supprimé » dans les
 répertoires supprimés : les résoudre par `git rm`.
+
+**`VAX` et `swtp6800` retirés le 2026-12-23** (demande de l'utilisateur), avec leurs cibles du `makefile` (dont `frontpaneltest`, qui
+demandait le VAX) et leurs 28 entrées de `sim_BuildROMs.c`. Restent `PDP11` et `AltairZ80` ; `pdp11` ne se compile plus depuis le retrait
+de `display/` (2026-11-10).
 
 ## Avancement
 
@@ -533,3 +537,38 @@ Mesuré : **43 MIPS** sur une boucle serrée. Programmes GCC exécutés : `gcc-1
 - Construire avec `echo n | make -j5 m63f09` : sans `echo n`, la question sur les paquets (`libpcre3-dev`/`libedit-dev`) bloque `make` en tâche de fond (vécu le
   2026-12-01, six heures perdues). Fichiers durables sous `~/cvs/gcc` (jamais dans `/tmp`).
 - Un travail lourd à la fois ; ne pas lancer de simulation VHDL en parallèle d'une qualification en cours.
+
+## Compagnon (M7, commencé le 2026-12-23)
+
+Sources de vérité : les VHDL du compagnon (`work_63f09/compagnon_20261126/rtl`, installés dans `63F09CP`) et ses notes (`COMPAGNON.md`,
+`63F45_SPEC.md`, `ETH.md`, `SATA.md`, `PCIE.md`, `ICAP.md`, `USB.md`). Présent avec `SET COMP ENABLE` (désactivé par défaut : le SoC sans
+compagnon, `LINK_EN` reste à 0).
+
+- **Fait** : le lien vu par l'AMC (`LINK_STATUS`, `LINK_CTRL` : RST_n et LINK_EN), la mémoire du compagnon (`SET COMP MEM=n`), les fentes de
+  registres avec l'assemblage octet par octet (`m63f09_comp.c`), la fente 15, l'interruption sur la ligne IRQ ; le **63F45** (`m63f09_gfx.c`) :
+  registres, mémoire d'image à `$D:0000:0000`, moteur 2D, écran dans une fenêtre SDL2 (`sim_video`), interruption de début de blanc vertical.
+- **Fait aussi** : l'**Ethernet 63F63** (`m63f09_geth.c`, device `GETH`) : anneaux, dispersion-regroupement, sommes à l'émission et à la réception,
+  TSO / USO, étiquette VLAN, filtre, regroupement des interruptions, compteurs, PAUSE reçue et demandée, MDIO (PHY à l'adresse 0) ;
+  `ATTACH GETH nat:` (ou `tap:`, une carte) ou `SET GETH LOOP`. Non modélisés : amincissement des accusés et regroupement à la réception
+  (registres gardés, trames livrées une à une), PAUSE automatique. Essai `tests/run_comp_eth.py` (74 contrôles en bouclage ; pas d'essai
+  sur un réseau).
+  Essais : `tests/run_comp.py`, `tests/run_comp_gfx.py`.
+- **Fait aussi** : le **SATA 63F98** (`m63f09_sata.c`, device `SATA`, ports `SATA0` à `SATA3`, fentes 0, 4, 5, 6) : `ATTACH SATA0 fichier` (image brute,
+  secteurs de 512 octets ; lien établi à 6 Gbit/s), registres et anneau de descripteurs (listes de tampons, `TRIM`, `IDENTIFY`, `FLUSH`,
+  erreurs et journal), regroupement, perte du lien. Simplifié : les commandes se terminent dans l'ordre, ni délai dépassé ni réémission.
+  Essai `tests/run_comp_sata.py` (31 contrôles).
+  La fiche `ICAP` 63F73 (fente 7) est dans `m63f09_comp.c` : la clé redémarre le compagnon (registres et mémoire perdus).
+- **Clavier et souris de la fenêtre** : ils vont au PS/2 63F20 du SoC (balayage set 2, paquets de la souris ; clic pour prendre la souris,
+  Ctrl-Maj droite pour la rendre). Essai `tests/run_comp_input.py` (serveur X virtuel et `xdotool`). En USB (HID) : avec le modèle 63F60.
+- **Fait aussi** : le **PCIe 63F70** (`m63f09_pcie.c`, device `PCIE`, fente 2, fenêtres ECAM, mémoire 32 et 64 bits, E/S) ; `SET PCIE CARD` met une
+  carte d'essai sous le port racine (celle du banc VHDL : BAR, MSI, INTx, DMA ; ses BAR se mesurent et se déplacent). Chaque octet du
+  processeur est une transaction à part, comme sur le lien ; la carte agit donc à l'écriture du dernier octet d'un mot (celle du banc VHDL
+  veut le mot entier). Essai `tests/run_comp_pcie.py` (31 contrôles).
+- **Fait aussi** : l'**USB 63F60** (`m63f09_usb.c`, device `USB`, fente 8, EHCI) avec, derrière le port racine, le concentrateur de la carte
+  (4 ports), un clavier (port 1) et une souris (port 2) basse vitesse, protocole de démarrage, nourris par la fenêtre graphique en même temps que
+  le PS/2. PHY et concentrateur sont en reset tant que `X_CTRL` ne les relâche pas. `SET USB NOHUB|NOKEYBOARD|NOMOUSE`, `SET USB PRESS=hh`
+  (code d'usage HID, sans fenêtre ; `KEY` serait pris pour `KEYBOARD`). Pas de périphérique isochrone (`iTD`, `siTD` : `XactErr`), ni `PING`,
+  ni erreurs de bus. Essai `tests/run_comp_usb.py` (24 contrôles). Le chemin fenêtre → USB n'est pas essayé de bout en bout (PS/2 seul).
+- **Reste** : le temps des opérations.
+- Le `makefile` demande la vidéo pour `m63f09` ; après un changement de drapeaux, `rm BIN/m63f09` (make ne reconstruit pas seul).
+

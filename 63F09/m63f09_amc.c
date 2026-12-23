@@ -24,8 +24,8 @@
      +8n+0..2  BASE of window n (n = 0..3) : A35-A12 on 24 bits, +0 = A35-A28
      +8n+3..5  MASK of window n : a 1 = an address bit compared
      +8n+6     ATTR of window n : 7 EN, 6 reserved (0), 5 W64, 4-0 ATT (wait, in cycles of 12 ticks)
-     +$20      LINK_STATUS (read) : 0 READY, 1 LINKUP ; 0 without a link controller (the SoC of today)
-     +$21      LINK_CTRL : 0 LINK_EN (stays 0 without a link controller), 1 RST_n of the companion (1 = released), 2 the ACIA1 to
+     +$20      LINK_STATUS (read) : 0 READY, 1 LINKUP ; 0 without the companion (SET COMP ENABLE, m63f09_comp.c)
+     +$21      LINK_CTRL : 0 LINK_EN (stays 0 without the companion), 1 RST_n of the companion (1 = released), 2 the ACIA1 to
                its outside port (0 = to the companion, the value after the reset ; m63f09_acia.c)
    BASE and MASK are written in shadow copies ; the write of ATTR makes the two copies effective with the attribute.  A read gives
    the effective values.  Everything is 0 after the reset : no window.
@@ -59,7 +59,7 @@ static struct {
     uint32 base[NWIN], mask[NWIN];                      /* effective : 24 bits, A35-A12 */
     uint32 sbase[NWIN], smask[NWIN];                    /* shadow copies */
     uint8  attr[NWIN];
-    uint8  link_ctrl;                                   /* bit 2 ACIA1 outside, bit 1 RST_n ; bit 0 LINK_EN stays 0 */
+    uint8  link_ctrl;                                   /* bit 2 ACIA1 outside, bit 1 RST_n ; bit 0 LINK_EN (companion only) */
 } amc;
 
 static struct {
@@ -108,6 +108,17 @@ int m63f09_amc_byte_side (t_addr pa)
         if ((amc.attr[n] & 0x80) && ((hi ^ amc.base[n]) & amc.mask[n]) == 0)
             return !(amc.attr[n] & 0x20);
     return 0;
+}
+
+int m63f09_amc_window (t_addr pa)
+{
+    uint32 hi = (uint32) ((pa >> 12) & 0xFFFFFF);
+    int n;
+
+    for (n = 0; n < NWIN; n++)
+        if ((amc.attr[n] & 0x80) && ((hi ^ amc.base[n]) & amc.mask[n]) == 0)
+            return (amc.attr[n] & 0x20) != 0;
+    return -1;
 }
 
 /* The byte of a memory of the byte side at pa, or NULL */
@@ -335,7 +346,9 @@ static int amc_rd (void *ctx, uint32 off, uint8 *val)
         }
     } else if (off == 0x21)
         *val = amc.link_ctrl;
-    return 0;                                           /* LINK_STATUS (+$20) and the reserved bytes read 0 */
+    else if (off == 0x20 && m63f09_comp_present () && (amc.link_ctrl & 2))
+        *val = 0x03;                                    /* LINK_STATUS : READY, LINKUP */
+    return 0;                                           /* the reserved bytes read 0 */
 }
 
 static int amc_wr (void *ctx, uint32 off, uint8 val)
@@ -362,8 +375,11 @@ static int amc_wr (void *ctx, uint32 off, uint8 val)
         default:
             break;
         }
-    } else if (off == 0x21)
-        amc.link_ctrl = (uint8) (val & 0x06);           /* no link controller : LINK_EN stays 0 */
+    } else if (off == 0x21) {
+        /* without companion there is no link controller : LINK_EN stays 0 */
+        amc.link_ctrl = (uint8) (val & (m63f09_comp_present () ? 0x07 : 0x06));
+        m63f09_comp_ctrl (amc.link_ctrl);
+    }
     return 0;
 }
 
@@ -377,6 +393,7 @@ static t_stat amc_reset (DEVICE *dptr)
 {
     memset (&amc, 0, sizeof (amc));
     amc_recount ();
+    m63f09_comp_ctrl (0);
     m63f09_io_register (AMC_BASE, 0x1000, amc_rd, amc_wr, NULL, &amc_dev);
     return SCPE_OK;
 }

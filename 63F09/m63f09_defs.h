@@ -177,6 +177,35 @@ void m63f09_ps2_key (int ch);
 extern int m63f09_amc_any;
 int m63f09_acia1_ext (void);                       /* LINK_CTRL bit 2 : ACIA1 to its outside port */
 int m63f09_amc_byte_side (t_addr pa);
+int m63f09_amc_window (t_addr pa);                  /* -1 : no window, 0 : byte side, 1 : 64-bit side */
+/* Companion FPGA (m63f09_comp.c), behind the link : m63f09_comp_link is 1 when the device is enabled and LINK_EN is set ; the
+   external accesses outside the windows of the AMC then go there (_byte : always succeed).  m63f09_comp_ptr : the byte of the
+   companion memory at pa, or NULL.  A block of registers registers its slot : reg is the number of the 8-byte word, hi the half
+   (slot 8 only, has_hi) ; the value has the byte of lowest address in its bits 7 to 0. */
+extern int m63f09_comp_link;
+void m63f09_comp_ctrl (uint8 link_ctrl);
+int m63f09_comp_present (void);
+uint8 *m63f09_comp_ptr (t_addr pa);
+int m63f09_comp_rd (t_addr pa, uint8 *val);
+int m63f09_comp_wr (t_addr pa, uint8 val);
+typedef struct {
+    uint32 (*rd) (int reg, int hi);
+    void (*wr) (int reg, int hi, uint32 val);
+    void (*reset) (void);
+    int has_hi;
+} m63f09_comp_slot_t;
+void m63f09_comp_slot (int slot, const m63f09_comp_slot_t *ops);
+void m63f09_comp_irq (int source, int level);       /* source 0-3 SATA, 4 Ethernet, 5 PCIe, 6 graphics, 7 USB */
+/* 63F45 (m63f09_gfx.c) : the byte of the frame memory at offset off of its window */
+uint8 *m63f09_gfx_ptr (t_addr off);
+/* The masters of the memory of the companion : n bytes at its address a (out of the memory : reads $FF, writes lost) */
+int m63f09_pcie_access (t_uint64 pa, uint8 *val, int wr);
+void m63f09_usb_window_key (uint32 key, int up);
+void m63f09_usb_window_mouse (int dx, int dy, int buttons);
+void m63f09_ps2_window_key (uint32 key, int up);
+void m63f09_ps2_window_mouse (int dx, int dy, int buttons);
+void m63f09_comp_dma_rd (t_uint64 a, uint8 *buf, uint32 n);
+void m63f09_comp_dma_wr (t_uint64 a, const uint8 *buf, uint32 n);
 uint8 *m63f09_amc_byte_ptr (t_addr pa);
 uint8 *m63f09_amc_byte_ptr_dbg (t_addr pa);
 int m63f09_amc_byte_rd (t_addr pa, uint8 *val);

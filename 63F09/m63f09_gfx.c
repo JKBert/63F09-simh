@@ -1,0 +1,364 @@
+/* m63f09_gfx.c: graphics controller 63F45 of the companion FPGA
+
+   Copyright (c) 2026, Dr. BERTRAND Joël and Claude (Anthropic)
+
+       Permission is hereby granted, free of charge, to any person obtaining a
+       copy of this software and associated documentation files (the "Software"),
+       to deal in the Software without restriction, including without limitation
+       the rights to use, copy, modify, merge, publish, distribute, sublicense,
+       and/or sell copies of the Software, and to permit persons to whom the
+       Software is furnished to do so, subject to the following conditions:
+
+       The above copyright notice and this permission notice shall be included in
+       all copies or substantial portions of the Software.
+
+       THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+       IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+       FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
+       THE AUTHORS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+       IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+       CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+   Source: the VHDL of the companion (63F45.vhd) and 63F45_SPEC.md.  Present with the companion (SET COMP ENABLE) :
+     registers in the slot 1 ($E:0000:8000 + 8 n) : 0 CTRL, 1 STATUS, 2 START, 3 PITCH, 4-11 timing, 12 FRAME, 13 FIFO, 15 ID,
+     16-26 the 2D engine (FILL, COPY, MONO with a raster operation)
+     frame memory of 24 MiB at $D:0000:0000 (window of 32 MiB, it wraps), 3 bytes per pixel (B, G, R ; R, G, B with CTRL bit 5),
+     a beat of 6 bytes = 2 pixels : START and PITCH are in beats
+   The screen is a window of SDL2 (sim_video), of HACT x VACT pixels, opened when CTRL bit 0 (ENABLE) is set ; it is redrawn at
+   the start of each vertical blanking (the period is that of the timing registers at 148.5 MHz), which counts a frame and raises
+   the interrupt.  SCREENSHOT file writes the picture.  Without SDL2 the registers, the memory and the engine work, with no window.
+   Not modelled : the time of the 2D engine (an operation is done at once), the underrun of the line FIFO, the transmitter (INT).
+*/
+
+#include <stdlib.h>
+#include <string.h>
+#include "m63f09_defs.h"
+#ifdef USE_SIM_VIDEO
+#include "sim_video.h"
+#endif
+
+#define GFX_SIZE        (24u << 20)
+#define GFX_ID          0x63F45001u
+#define ADDR_MASK       0x3FFFFFu                       /* a beat address : 22 bits */
+#define ROW_MAX        2046                            /* pixels of a row of the engine */
+#define PCLK_MHZ        148.5
+#define MAXW            4096
+#define MAXH            4096
+
+#define CTRL_ENABLE     0x01
+#define CTRL_TESTPAT    0x02
+#define CTRL_IRQ_EN     0x10
+#define CTRL_SWAP       0x20
+
+extern DEVICE gfx_dev;
+
+static uint8 *fb = NULL;                                /* allocated at the first use */
+
+static struct {
+    uint32 ctrl, start, pitch;
+    uint32 tim[8];                                      /* HACT HFP HSW HBP VACT VFP VSW VBP */
+    uint32 frame;
+    uint32 irq_pend, vblank;
+    uint32 e_ctrl, e_dbase, e_dpitch, e_dxy, e_wh, e_sbase, e_spitch, e_sxy, e_fg, e_bg, e_done, e_err;
+} g;
+
+static UNIT gfx_unit;
+
+#ifdef USE_SIM_VIDEO
+static VID_DISPLAY *win = NULL;
+static uint32 win_w, win_h;
+static uint32 *pix = NULL, *last = NULL;
+#endif
+
+static uint8 *fb_mem (void)
+{
+    if (!fb)
+        fb = (uint8 *) calloc (GFX_SIZE, 1);
+    return fb;
+}
+
+/* The byte of the frame memory at offset off of its window, or NULL */
+uint8 *m63f09_gfx_ptr (t_addr off)
+{
+    return fb_mem () ? fb + off % GFX_SIZE : NULL;
+}
+
+static void gfx_irq (void)
+{
+    m63f09_comp_irq (6, g.irq_pend && (g.ctrl & CTRL_IRQ_EN));
+}
+
+/* 2D engine : the byte address of a pixel of the rectangle whose first beat is base, pitch in beats */
+static uint32 pix_addr (uint32 base, uint32 pitch, uint32 x, uint32 y)
+{
+    return (uint32) ((((t_uint64) base + (t_uint64) y * pitch) * 6 + (t_uint64) x * 3) % GFX_SIZE);
+}
+
+static uint8 rop (uint32 r, uint8 s, uint8 d)
+{
+    return (uint8) (((r & 8) ? s & d : 0) | ((r & 4) ? s & ~d : 0) | ((r & 2) ? ~s & d : 0) | ((r & 1) ? ~s & ~d : 0));
+}
+
+static void engine (void)
+{
+    uint32 op = g.e_ctrl & 3, r = (g.e_ctrl >> 2) & 15, transp = (g.e_ctrl >> 6) & 1;
+    uint32 w = g.e_wh & 0xFFFF, h = g.e_wh >> 16;
+    uint32 dx = g.e_dxy & 0xFFFF, dy = g.e_dxy >> 16, sx = g.e_sxy & 0xFFFF, sy = g.e_sxy >> 16;
+    uint8 row[ROW_MAX * 3], draw[ROW_MAX];
+    uint32 i, j, k, y;
+    int up;
+
+    g.e_done = 1;
+    if (w > ROW_MAX)
+        w = ROW_MAX;
+    if (op == 0 || w == 0 || h == 0 || !fb_mem ())
+        return;
+    /* a copy goes from the last row when the destination is after the source, as memmove */
+    up = op == 2 && ((t_uint64) g.e_dbase + (t_uint64) dy * g.e_dpitch) * 2 + (dx & 1) >
+                    ((t_uint64) g.e_sbase + (t_uint64) sy * g.e_spitch) * 2 + (sx & 1);
+    for (k = 0; k < h; k++) {
+        y = up ? h - 1 - k : k;
+        for (i = 0; i < w; i++) {                       /* the source row first */
+            draw[i] = 1;
+            if (op == 2) {
+                uint32 a = pix_addr (g.e_sbase, g.e_spitch, sx + i, sy + y);
+
+                for (j = 0; j < 3; j++)
+                    row[3 * i + j] = fb[(a + j) % GFX_SIZE];
+            } else {
+                uint32 c = g.e_fg;
+
+                if (op == 3) {                          /* bitmap : most significant bit first, a row begins on a beat */
+                    uint32 a = (pix_addr (g.e_sbase, g.e_spitch, 0, sy + y) + (sx + i) / 8) % GFX_SIZE;
+
+                    if (!(fb[a] & (0x80 >> ((sx + i) & 7)))) {
+                        c = g.e_bg;
+                        draw[i] = !transp;
+                    }
+                }
+                for (j = 0; j < 3; j++)
+                    row[3 * i + j] = (uint8) (c >> (8 * j));
+            }
+        }
+        for (i = 0; i < w; i++) {
+            uint32 a = pix_addr (g.e_dbase, g.e_dpitch, dx + i, dy + y);
+
+            if (draw[i])
+                for (j = 0; j < 3; j++)
+                    fb[(a + j) % GFX_SIZE] = rop (r, row[3 * i + j], fb[(a + j) % GFX_SIZE]);
+        }
+    }
+}
+
+/* The picture */
+#ifdef USE_SIM_VIDEO
+static void screen_close (void)
+{
+    if (win)
+        vid_close_window (win);
+    win = NULL;
+    free (pix);
+    free (last);
+    pix = last = NULL;
+}
+
+static void screen_draw (void)
+{
+    static const uint32 bars[8] = { 0xFFFFFF, 0xFFFF00, 0x00FFFF, 0x00FF00, 0xFF00FF, 0xFF0000, 0x0000FF, 0x000000 };
+    uint32 w = g.tim[0], h = g.tim[4], x, y;
+    SIM_KEY_EVENT ev;
+    SIM_MOUSE_EVENT mev;
+    static int buttons = 0;
+
+    if (w == 0 || h == 0 || w > MAXW || h > MAXH)
+        return;
+    if (win && (w != win_w || h != win_h))
+        screen_close ();
+    if (!win) {
+        pix = (uint32 *) calloc ((size_t) w * h, 4);
+        last = (uint32 *) calloc ((size_t) w * h, 4);
+        if (!pix || !last || vid_open_window (&win, &gfx_dev, "63F45", w, h, SIM_VID_INPUTCAPTURED) != SCPE_OK) {
+            win = NULL;
+            screen_close ();
+            return;
+        }
+        win_w = w;
+        win_h = h;
+    }
+    while (vid_poll_mouse (&mev) == SCPE_OK) {          /* the keyboard and the mouse of the window : PS/2 of the SoC and USB */
+        buttons = (mev.b1_state != 0) | ((mev.b3_state != 0) << 1) | ((mev.b2_state != 0) << 2);
+        m63f09_ps2_window_mouse (mev.x_rel, mev.y_rel, buttons);
+        m63f09_usb_window_mouse (mev.x_rel, mev.y_rel, buttons);
+    }
+    m63f09_ps2_window_mouse (0, 0, buttons);
+    while (vid_poll_kb (&ev) == SCPE_OK) {
+        m63f09_ps2_window_key (ev.key, ev.state == SIM_KEYPRESS_UP);
+        m63f09_usb_window_key (ev.key, ev.state == SIM_KEYPRESS_UP);
+    }
+    if (!fb_mem ())
+        return;
+    for (y = 0; y < h; y++) {
+        uint32 a = pix_addr (g.start, g.pitch, 0, y);
+
+        for (x = 0; x < w; x++, a = (a + 3) % GFX_SIZE) {
+            uint8 b0 = fb[a], b1 = fb[(a + 1) % GFX_SIZE], b2 = fb[(a + 2) % GFX_SIZE];
+            uint32 c = (g.ctrl & CTRL_TESTPAT) ? bars[(x * 8 / w) & 7]
+                       : ((uint32) b2 << 16) | ((uint32) b1 << 8) | b0;
+
+            if (g.ctrl & CTRL_SWAP)
+                c = (c & 0x00FF00) | (c >> 16) | ((c & 0xFF) << 16);
+            pix[(size_t) y * w + x] = vid_map_rgb_window (win, (uint8) (c >> 16), (uint8) (c >> 8), (uint8) c);
+        }
+    }
+    if (memcmp (pix, last, (size_t) w * h * 4)) {
+        memcpy (last, pix, (size_t) w * h * 4);
+        vid_draw_window (win, 0, 0, (int32) w, (int32) h, pix);
+        vid_refresh_window (win);
+    }
+}
+#else
+static void screen_close (void) { }
+static void screen_draw (void) { }
+#endif
+
+/* The two parts of a frame : the displayed lines, then the vertical blanking */
+static double frame_us (int blank)
+{
+    double htot = (double) g.tim[0] + g.tim[1] + g.tim[2] + g.tim[3];
+    double vblk = (double) g.tim[5] + g.tim[6] + g.tim[7];
+    double us = htot * (blank ? vblk : (double) g.tim[4]) / PCLK_MHZ;
+
+    return us < 100.0 ? 100.0 : us;
+}
+
+static t_stat gfx_svc (UNIT *uptr)
+{
+    g.vblank = !g.vblank;
+    if (g.vblank) {
+        g.frame++;
+        g.irq_pend = 1;
+        gfx_irq ();
+        screen_draw ();
+    }
+    sim_activate_after_d (uptr, frame_us ((int) g.vblank));
+    return SCPE_OK;
+}
+
+static uint32 gfx_rd (int reg, int hi)
+{
+    if (reg >= 4 && reg <= 11)
+        return g.tim[reg - 4];
+    switch (reg) {
+    case 0: return g.ctrl;
+    case 1: return g.vblank | (g.irq_pend << 2) | 0x08;         /* memory ready */
+    case 2: return g.start;
+    case 3: return g.pitch;
+    case 12: return g.frame;
+    case 15: return GFX_ID;
+    case 16: return g.e_ctrl;
+    case 17: return g.e_dbase;
+    case 18: return g.e_dpitch;
+    case 19: return g.e_dxy;
+    case 20: return g.e_wh;
+    case 21: return g.e_sbase;
+    case 22: return g.e_spitch;
+    case 23: return g.e_sxy;
+    case 24: return g.e_fg;
+    case 25: return g.e_bg;
+    case 26: return (g.e_done << 1) | (g.e_err << 2);
+    default: return 0;
+    }
+}
+
+static void gfx_wr (int reg, int hi, uint32 val)
+{
+    if (reg >= 4 && reg <= 11) {
+        g.tim[reg - 4] = val & 0xFFFF;
+        return;
+    }
+    switch (reg) {
+    case 0:
+        if ((val & CTRL_ENABLE) && !(g.ctrl & CTRL_ENABLE)) {
+            g.vblank = 0;
+            sim_activate_after_d (&gfx_unit, frame_us (0));
+        } else if (!(val & CTRL_ENABLE)) {
+            sim_cancel (&gfx_unit);
+            g.vblank = 0;
+        }
+        g.ctrl = val & 0xFF;
+        gfx_irq ();
+        break;
+    case 1:
+        if (val & 4)
+            g.irq_pend = 0;
+        gfx_irq ();
+        break;
+    case 2: g.start = val & ADDR_MASK; break;
+    case 3: g.pitch = val & ADDR_MASK; break;
+    case 16:
+        g.e_ctrl = val & 0x7F;
+        if (val & 0x100) {                              /* the engine is never busy : no error */
+            g.e_done = 0;
+            engine ();
+        }
+        break;
+    case 17: g.e_dbase = val & ADDR_MASK; break;
+    case 18: g.e_dpitch = val & ADDR_MASK; break;
+    case 19: g.e_dxy = val; break;
+    case 20: g.e_wh = val; break;
+    case 21: g.e_sbase = val & ADDR_MASK; break;
+    case 22: g.e_spitch = val & ADDR_MASK; break;
+    case 23: g.e_sxy = val; break;
+    case 24: g.e_fg = val & 0xFFFFFF; break;
+    case 25: g.e_bg = val & 0xFFFFFF; break;
+    case 26:
+        if (val & 2)
+            g.e_done = 0;
+        if (val & 4)
+            g.e_err = 0;
+        break;
+    default:
+        break;
+    }
+}
+
+/* RST_n of the companion (or a reset of the system) : the display stops, the memory keeps its content */
+static void gfx_hw_reset (void)
+{
+    sim_cancel (&gfx_unit);
+    memset (&g, 0, sizeof (g));
+    screen_close ();
+}
+
+static const m63f09_comp_slot_t gfx_slot = { gfx_rd, gfx_wr, gfx_hw_reset, 0 };
+
+static t_stat gfx_reset (DEVICE *dptr)
+{
+    m63f09_comp_slot (1, &gfx_slot);
+    gfx_hw_reset ();
+    return SCPE_OK;
+}
+
+static UNIT gfx_unit = { UDATA (&gfx_svc, 0, 0) };
+
+static REG gfx_reg[] = {
+    { HRDATAD (CTRL, g.ctrl, 8, "CTRL") },
+    { HRDATAD (START, g.start, 22, "beat address of the first line") },
+    { HRDATAD (PITCH, g.pitch, 22, "beats between two lines") },
+    { DRDATAD (FRAME, g.frame, 32, "frames displayed") },
+    { NULL }
+};
+
+static const char *gfx_description (DEVICE *dptr)
+{
+    return "graphics controller 63F45 of the companion";
+}
+
+DEVICE gfx_dev = {
+    "GFX", &gfx_unit, gfx_reg, NULL,
+    1, 16, 36, 1, 16, 8,
+    NULL, NULL, &gfx_reset, NULL, NULL, NULL,
+    NULL, DEV_DEBUG, 0,
+    NULL, NULL, NULL, NULL, NULL, NULL,
+    &gfx_description
+};

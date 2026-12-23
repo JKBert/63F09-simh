@@ -246,9 +246,10 @@ endif
 ifneq (,$(findstring sel32,${MAKECMDGOALS}))
   NETWORK_USEFUL = true
 endif
-# building the 63F09 SoC : its Ethernet controller can use networking
+# building the 63F09 SoC : its Ethernet controller can use networking, the screen of its companion video
 ifneq (,$(findstring m63f09,${MAKECMDGOALS}))
   NETWORK_USEFUL = true
+  VIDEO_USEFUL = true
 endif
 # building the PDP-7 needs video support
 ifneq (,$(findstring pdp7,${MAKECMDGOALS}))
@@ -1905,197 +1906,6 @@ UC15 = ${UC15D}/pdp11_cis.c ${UC15D}/pdp11_cpu.c \
 UC15_OPT = -DVM_PDP11 -DUC15 -I ${UC15D} -I ${PDP18BD}
 
 
-VAXD = ${SIMHD}/VAX
-VAX = ${VAXD}/vax_cpu.c ${VAXD}/vax_cpu1.c ${VAXD}/vax_fpa.c ${VAXD}/vax_io.c \
-	${VAXD}/vax_cis.c ${VAXD}/vax_octa.c  ${VAXD}/vax_cmode.c \
-	${VAXD}/vax_mmu.c ${VAXD}/vax_stddev.c ${VAXD}/vax_sysdev.c \
-	${VAXD}/vax_sys.c  ${VAXD}/vax_syscm.c ${VAXD}/vax_syslist.c \
-	${VAXD}/vax_vc.c ${VAXD}/vax_lk.c ${VAXD}/vax_vs.c ${VAXD}/vax_2681.c \
-	${PDP11D}/pdp11_rl.c ${PDP11D}/pdp11_rq.c ${PDP11D}/pdp11_ts.c \
-	${PDP11D}/pdp11_dz.c ${PDP11D}/pdp11_lp.c ${PDP11D}/pdp11_tq.c \
-	${PDP11D}/pdp11_xq.c ${PDP11D}/pdp11_vh.c ${PDP11D}/pdp11_cr.c \
-	${PDP11D}/pdp11_td.c ${PDP11D}/pdp11_io_lib.c ${PDP11D}/pdp11_dup.c \
-	$(NETWORK_DEPS)
-VAX_OPT = -DVM_VAX -DUSE_INT64 -DUSE_ADDR64 -DUSE_SIM_VIDEO -I${VAXD} -I ${PDP11D} ${NETWORK_OPT} ${VIDEO_CCDEFS}
-
-
-VAX410 = ${VAXD}/vax_cpu.c ${VAXD}/vax_cpu1.c ${VAXD}/vax_fpa.c \
-	${VAXD}/vax_cis.c ${VAXD}/vax_octa.c ${VAXD}/vax_cmode.c \
-	${VAXD}/vax_mmu.c ${VAXD}/vax_sys.c ${VAXD}/vax_syscm.c \
-	${VAXD}/vax_watch.c ${VAXD}/vax_nar.c ${VAXD}/vax4xx_stddev.c \
-	${VAXD}/vax410_sysdev.c ${VAXD}/vax410_syslist.c ${VAXD}/vax4xx_dz.c \
-	${VAXD}/vax4xx_rd.c ${VAXD}/vax4xx_rz80.c ${VAXD}/vax_xs.c \
-	${VAXD}/vax4xx_va.c ${VAXD}/vax4xx_vc.c ${VAXD}/vax_lk.c \
-	${VAXD}/vax_vs.c ${VAXD}/vax_gpx.c \
-	$(NETWORK_DEPS)
-VAX410_OPT = -DVM_VAX -DVAX_410 -DUSE_INT64 -DUSE_ADDR64 -DUSE_SIM_VIDEO -I ${VAXD} ${NETWORK_OPT} ${VIDEO_CCDEFS}
-
-
-VAX420 = ${VAXD}/vax_cpu.c ${VAXD}/vax_cpu1.c ${VAXD}/vax_fpa.c \
-	${VAXD}/vax_cis.c ${VAXD}/vax_octa.c ${VAXD}/vax_cmode.c \
-	${VAXD}/vax_mmu.c ${VAXD}/vax_sys.c ${VAXD}/vax_syscm.c \
-	${VAXD}/vax_watch.c ${VAXD}/vax_nar.c ${VAXD}/vax4xx_stddev.c \
-	${VAXD}/vax420_sysdev.c ${VAXD}/vax420_syslist.c ${VAXD}/vax4xx_dz.c \
-	${VAXD}/vax4xx_rd.c ${VAXD}/vax4xx_rz80.c ${VAXD}/vax_xs.c \
-	${VAXD}/vax4xx_va.c ${VAXD}/vax4xx_vc.c ${VAXD}/vax4xx_ve.c \
-	${VAXD}/vax_lk.c ${VAXD}/vax_vs.c ${VAXD}/vax_gpx.c \
-	$(NETWORK_DEPS)
-VAX420_OPT = -DVM_VAX -DVAX_420 -DUSE_INT64 -DUSE_ADDR64 -DUSE_SIM_VIDEO -I ${VAXD} -I ${PDP11D} ${NETWORK_OPT} ${VIDEO_CCDEFS}
-VAX411_OPT = ${VAX420_OPT} -DVAX_411
-VAX412_OPT = ${VAX420_OPT} -DVAX_412
-VAX41A_OPT = ${VAX420_OPT} -DVAX_41A
-VAX41D_OPT = ${VAX420_OPT} -DVAX_41D
-VAX42A_OPT = ${VAX420_OPT} -DVAX_42A
-VAX42B_OPT = ${VAX420_OPT} -DVAX_42B
-
-
-VAX43 = ${VAXD}/vax_cpu.c ${VAXD}/vax_cpu1.c ${VAXD}/vax_fpa.c \
-	${VAXD}/vax_cis.c ${VAXD}/vax_octa.c ${VAXD}/vax_cmode.c \
-	${VAXD}/vax_mmu.c ${VAXD}/vax_sys.c ${VAXD}/vax_syscm.c \
-	${VAXD}/vax_watch.c ${VAXD}/vax_nar.c ${VAXD}/vax4xx_stddev.c \
-	${VAXD}/vax43_sysdev.c ${VAXD}/vax43_syslist.c ${VAXD}/vax4xx_dz.c \
-	${VAXD}/vax4xx_rz80.c ${VAXD}/vax_xs.c ${VAXD}/vax4xx_vc.c \
-	${VAXD}/vax4xx_ve.c ${VAXD}/vax_lk.c ${VAXD}/vax_vs.c \
-	$(NETWORK_DEPS)
-VAX43_OPT = -DVM_VAX -DVAX_43 -DUSE_INT64 -DUSE_ADDR64 -DUSE_SIM_VIDEO -I ${VAXD} ${NETWORK_OPT} ${VIDEO_CCDEFS}
-
-
-VAX440 = ${VAXD}/vax_cpu.c ${VAXD}/vax_cpu1.c ${VAXD}/vax_fpa.c \
-	${VAXD}/vax_cis.c ${VAXD}/vax_octa.c ${VAXD}/vax_cmode.c \
-	${VAXD}/vax_mmu.c ${VAXD}/vax_sys.c ${VAXD}/vax_syscm.c \
-	${VAXD}/vax_watch.c ${VAXD}/vax_nar.c ${VAXD}/vax4xx_stddev.c \
-	${VAXD}/vax440_sysdev.c ${VAXD}/vax440_syslist.c ${VAXD}/vax4xx_dz.c \
-	${VAXD}/vax_xs.c ${VAXD}/vax_lk.c ${VAXD}/vax_vs.c ${VAXD}/vax4xx_rz94.c \
-	$(NETWORK_DEPS)
-VAX440_OPT = -DVM_VAX -DVAX_440 -DUSE_INT64 -DUSE_ADDR64 -I ${VAXD} ${NETWORK_OPT}
-VAX46_OPT = ${VAX440_OPT} -DVAX_46
-VAX47_OPT = ${VAX440_OPT} -DVAX_47
-VAX48_OPT = ${VAX440_OPT} -DVAX_48
-
-
-IS1000 = ${VAXD}/vax_cpu.c ${VAXD}/vax_cpu1.c ${VAXD}/vax_fpa.c \
-	${VAXD}/vax_cis.c ${VAXD}/vax_octa.c ${VAXD}/vax_cmode.c \
-	${VAXD}/vax_mmu.c ${VAXD}/vax_sys.c ${VAXD}/vax_syscm.c \
-	${VAXD}/vax_watch.c ${VAXD}/vax_nar.c ${VAXD}/vax_xs.c \
-	${VAXD}/vax4xx_rz94.c ${VAXD}/vax4nn_stddev.c \
-	${VAXD}/is1000_sysdev.c ${VAXD}/is1000_syslist.c \
-	$(NETWORK_DEPS)
-IS1000_OPT = -DVM_VAX -DIS_1000 -DUSE_INT64 -DUSE_ADDR64 -I ${VAXD} ${NETWORK_OPT}
-
-
-VAX610 = ${VAXD}/vax_cpu.c ${VAXD}/vax_cpu1.c ${VAXD}/vax_fpa.c \
-	${VAXD}/vax_cis.c ${VAXD}/vax_octa.c ${VAXD}/vax_cmode.c \
-	${VAXD}/vax_mmu.c ${VAXD}/vax_sys.c ${VAXD}/vax_syscm.c \
-	${VAXD}/vax610_stddev.c ${VAXD}/vax610_sysdev.c ${VAXD}/vax610_io.c \
-	${VAXD}/vax610_syslist.c ${VAXD}/vax610_mem.c ${VAXD}/vax_vc.c \
-	${VAXD}/vax_lk.c ${VAXD}/vax_vs.c ${VAXD}/vax_2681.c \
-	${PDP11D}/pdp11_rl.c ${PDP11D}/pdp11_rq.c \
-	${PDP11D}/pdp11_dz.c ${PDP11D}/pdp11_lp.c \
-	${PDP11D}/pdp11_xq.c ${PDP11D}/pdp11_cr.c \
-	${PDP11D}/pdp11_td.c ${PDP11D}/pdp11_io_lib.c \
-	$(NETWORK_DEPS)
-VAX610_OPT = -DVM_VAX -DVAX_610 -DUSE_INT64 -DUSE_ADDR64 -DUSE_SIM_VIDEO -I ${VAXD} -I ${PDP11D} ${NETWORK_OPT} ${VIDEO_CCDEFS}
-
-
-VAX630 = ${VAXD}/vax_cpu.c ${VAXD}/vax_cpu1.c ${VAXD}/vax_fpa.c \
-	${VAXD}/vax_cis.c ${VAXD}/vax_octa.c ${VAXD}/vax_cmode.c \
-	${VAXD}/vax_mmu.c ${VAXD}/vax_sys.c ${VAXD}/vax_syscm.c \
-	${VAXD}/vax_watch.c ${VAXD}/vax630_stddev.c ${VAXD}/vax630_sysdev.c \
-	${VAXD}/vax630_io.c ${VAXD}/vax630_syslist.c ${VAXD}/vax_va.c \
-	${VAXD}/vax_vc.c ${VAXD}/vax_lk.c ${VAXD}/vax_vs.c \
-	${VAXD}/vax_2681.c ${VAXD}/vax_gpx.c \
-	${PDP11D}/pdp11_rl.c ${PDP11D}/pdp11_rq.c ${PDP11D}/pdp11_ts.c \
-	${PDP11D}/pdp11_dz.c ${PDP11D}/pdp11_lp.c ${PDP11D}/pdp11_tq.c \
-	${PDP11D}/pdp11_xq.c ${PDP11D}/pdp11_vh.c ${PDP11D}/pdp11_cr.c \
-	${PDP11D}/pdp11_td.c ${PDP11D}/pdp11_io_lib.c ${PDP11D}/pdp11_dup.c \
-	$(NETWORK_DEPS)
-VAX620_OPT = -DVM_VAX -DVAX_620 -DUSE_INT64 -DUSE_ADDR64 -I ${VAXD} -I ${PDP11D} ${NETWORK_OPT}
-VAX630_OPT = -DVM_VAX -DVAX_630 -DUSE_INT64 -DUSE_ADDR64 -DUSE_SIM_VIDEO -I ${VAXD} -I ${PDP11D} ${NETWORK_OPT} ${VIDEO_CCDEFS}
-
-
-VAX730 = ${VAXD}/vax_cpu.c ${VAXD}/vax_cpu1.c ${VAXD}/vax_fpa.c \
-	${VAXD}/vax_cis.c ${VAXD}/vax_octa.c  ${VAXD}/vax_cmode.c \
-	${VAXD}/vax_mmu.c ${VAXD}/vax_sys.c  ${VAXD}/vax_syscm.c \
-	${VAXD}/vax730_stddev.c ${VAXD}/vax730_sys.c \
-	${VAXD}/vax730_mem.c ${VAXD}/vax730_uba.c ${VAXD}/vax730_rb.c \
-	${VAXD}/vax_uw.c ${VAXD}/vax730_syslist.c \
-	${PDP11D}/pdp11_rl.c ${PDP11D}/pdp11_rq.c ${PDP11D}/pdp11_ts.c \
-	${PDP11D}/pdp11_dz.c ${PDP11D}/pdp11_lp.c ${PDP11D}/pdp11_tq.c \
-	${PDP11D}/pdp11_xu.c ${PDP11D}/pdp11_ry.c ${PDP11D}/pdp11_cr.c \
-	${PDP11D}/pdp11_hk.c ${PDP11D}/pdp11_vh.c ${PDP11D}/pdp11_dmc.c \
-	${PDP11D}/pdp11_td.c ${PDP11D}/pdp11_tc.c ${PDP11D}/pdp11_rk.c \
-	${PDP11D}/pdp11_io_lib.c ${PDP11D}/pdp11_ch.c ${PDP11D}/pdp11_dup.c \
-	$(NETWORK_DEPS)
-VAX730_OPT = -DVM_VAX -DVAX_730 -DUSE_INT64 -DUSE_ADDR64 -I ${VAXD} -I ${PDP11D} ${NETWORK_OPT}
-
-
-VAX750 = ${VAXD}/vax_cpu.c ${VAXD}/vax_cpu1.c ${VAXD}/vax_fpa.c \
-	${VAXD}/vax_cis.c ${VAXD}/vax_octa.c  ${VAXD}/vax_cmode.c \
-	${VAXD}/vax_mmu.c ${VAXD}/vax_sys.c  ${VAXD}/vax_syscm.c \
-	${VAXD}/vax750_stddev.c ${VAXD}/vax750_cmi.c \
-	${VAXD}/vax750_mem.c ${VAXD}/vax750_uba.c ${VAXD}/vax7x0_mba.c \
-	${VAXD}/vax_uw.c ${VAXD}/vax750_syslist.c \
-	${PDP11D}/pdp11_rl.c ${PDP11D}/pdp11_rq.c ${PDP11D}/pdp11_ts.c \
-	${PDP11D}/pdp11_dz.c ${PDP11D}/pdp11_lp.c ${PDP11D}/pdp11_tq.c \
-	${PDP11D}/pdp11_xu.c ${PDP11D}/pdp11_ry.c ${PDP11D}/pdp11_cr.c \
-	${PDP11D}/pdp11_hk.c ${PDP11D}/pdp11_rp.c ${PDP11D}/pdp11_rpb.c \
-	${PDP11D}/pdp11_tu.c ${PDP11D}/pdp11_vh.c ${PDP11D}/pdp11_dmc.c \
-	${PDP11D}/pdp11_dup.c ${PDP11D}/pdp11_td.c ${PDP11D}/pdp11_tc.c \
-	${PDP11D}/pdp11_rk.c ${PDP11D}/pdp11_io_lib.c ${PDP11D}/pdp11_ch.c \
-	$(NETWORK_DEPS)
-VAX750_OPT = -DVM_VAX -DVAX_750 -DUSE_INT64 -DUSE_ADDR64 -I ${VAXD} -I ${PDP11D} ${NETWORK_OPT}
-
-
-VAX780 = ${VAXD}/vax_cpu.c ${VAXD}/vax_cpu1.c ${VAXD}/vax_fpa.c \
-	${VAXD}/vax_cis.c ${VAXD}/vax_octa.c  ${VAXD}/vax_cmode.c \
-	${VAXD}/vax_mmu.c ${VAXD}/vax_sys.c  ${VAXD}/vax_syscm.c \
-	${VAXD}/vax780_stddev.c ${VAXD}/vax780_sbi.c \
-	${VAXD}/vax780_mem.c ${VAXD}/vax780_uba.c ${VAXD}/vax7x0_mba.c \
-	${VAXD}/vax780_fload.c 	${VAXD}/vax_uw.c ${VAXD}/vax780_syslist.c \
-	${PDP11D}/pdp11_rl.c ${PDP11D}/pdp11_rq.c ${PDP11D}/pdp11_ts.c \
-	${PDP11D}/pdp11_dz.c ${PDP11D}/pdp11_lp.c ${PDP11D}/pdp11_tq.c \
-	${PDP11D}/pdp11_xu.c ${PDP11D}/pdp11_ry.c ${PDP11D}/pdp11_cr.c \
-	${PDP11D}/pdp11_rp.c ${PDP11D}/pdp11_rpb.c ${PDP11D}/pdp11_tu.c \
-	${PDP11D}/pdp11_hk.c ${PDP11D}/pdp11_vh.c ${PDP11D}/pdp11_dmc.c \
-	${PDP11D}/pdp11_dup.c ${PDP11D}/pdp11_td.c ${PDP11D}/pdp11_tc.c \
-	${PDP11D}/pdp11_rk.c ${PDP11D}/pdp11_io_lib.c ${PDP11D}/pdp11_ch.c \
-	$(NETWORK_DEPS)
-VAX780_OPT = -DVM_VAX -DVAX_780 -DUSE_INT64 -DUSE_ADDR64 -I ${VAXD} -I ${PDP11D} ${NETWORK_OPT}
-
-
-VAX8200 = ${VAXD}/vax_cpu.c ${VAXD}/vax_cpu1.c ${VAXD}/vax_fpa.c \
-	${VAXD}/vax_cis.c ${VAXD}/vax_octa.c  ${VAXD}/vax_cmode.c \
-	${VAXD}/vax_mmu.c ${VAXD}/vax_sys.c  ${VAXD}/vax_syscm.c \
-	${VAXD}/vax_watch.c ${VAXD}/vax820_stddev.c ${VAXD}/vax820_bi.c \
-	${VAXD}/vax820_mem.c ${VAXD}/vax820_uba.c ${VAXD}/vax820_ka.c \
-	${VAXD}/vax_uw.c ${VAXD}/vax820_syslist.c \
-	${PDP11D}/pdp11_rl.c ${PDP11D}/pdp11_rq.c ${PDP11D}/pdp11_ts.c \
-	${PDP11D}/pdp11_dz.c ${PDP11D}/pdp11_lp.c ${PDP11D}/pdp11_tq.c \
-	${PDP11D}/pdp11_xu.c ${PDP11D}/pdp11_ry.c ${PDP11D}/pdp11_cr.c \
-	${PDP11D}/pdp11_hk.c ${PDP11D}/pdp11_vh.c ${PDP11D}/pdp11_dmc.c \
-	${PDP11D}/pdp11_td.c ${PDP11D}/pdp11_tc.c ${PDP11D}/pdp11_rk.c \
-	${PDP11D}/pdp11_io_lib.c ${PDP11D}/pdp11_ch.c ${PDP11D}/pdp11_dup.c \
-	$(NETWORK_DEPS)
-VAX8200_OPT = -DVM_VAX -DVAX_820 -DUSE_INT64 -DUSE_ADDR64 -I ${VAXD} -I ${PDP11D} ${NETWORK_OPT}
-
-
-VAX8600 = ${VAXD}/vax_cpu.c ${VAXD}/vax_cpu1.c ${VAXD}/vax_fpa.c \
-	${VAXD}/vax_cis.c ${VAXD}/vax_octa.c  ${VAXD}/vax_cmode.c \
-	${VAXD}/vax_mmu.c ${VAXD}/vax_sys.c  ${VAXD}/vax_syscm.c \
-	${VAXD}/vax860_stddev.c ${VAXD}/vax860_sbia.c \
-	${VAXD}/vax860_abus.c ${VAXD}/vax780_uba.c ${VAXD}/vax7x0_mba.c \
-	${VAXD}/vax_uw.c ${VAXD}/vax860_syslist.c \
-	${PDP11D}/pdp11_rl.c ${PDP11D}/pdp11_rq.c ${PDP11D}/pdp11_ts.c \
-	${PDP11D}/pdp11_dz.c ${PDP11D}/pdp11_lp.c ${PDP11D}/pdp11_tq.c \
-	${PDP11D}/pdp11_xu.c ${PDP11D}/pdp11_ry.c ${PDP11D}/pdp11_cr.c \
-	${PDP11D}/pdp11_rp.c ${PDP11D}/pdp11_rpb.c ${PDP11D}/pdp11_tu.c \
-	${PDP11D}/pdp11_hk.c ${PDP11D}/pdp11_vh.c ${PDP11D}/pdp11_dmc.c \
-	${PDP11D}/pdp11_dup.c ${PDP11D}/pdp11_td.c ${PDP11D}/pdp11_tc.c \
-	${PDP11D}/pdp11_rk.c ${PDP11D}/pdp11_io_lib.c ${PDP11D}/pdp11_ch.c \
-	$(NETWORK_DEPS)
-VAX8600_OPT = -DVM_VAX -DVAX_860 -DUSE_INT64 -DUSE_ADDR64 -I ${VAXD} -I ${PDP11D} ${NETWORK_OPT}
-
-
 PDP10D = ${SIMHD}/PDP10
 PDP10 = ${PDP10D}/pdp10_fe.c ${PDP11D}/pdp11_dz.c ${PDP10D}/pdp10_cpu.c \
 	${PDP10D}/pdp10_ksio.c ${PDP10D}/pdp10_lp20.c ${PDP10D}/pdp10_mdfp.c \
@@ -2388,23 +2198,12 @@ else
   SDSCP_LNK_OPT = -lpng
 endif
 
-SWTP6800D = ${SIMHD}/swtp6800/swtp6800
-SWTP6800C = ${SIMHD}/swtp6800/common
-SWTP6800MP-A = ${SWTP6800C}/mp-a.c ${SWTP6800C}/m6800.c ${SWTP6800C}/m6810.c \
-	${SWTP6800C}/bootrom.c ${SWTP6800C}/dc-4.c ${SWTP6800D}/mp-a_sys.c \
-	${SWTP6800C}/mp-8m.c ${SWTP6800C}/fd400.c ${SWTP6800C}/mp-b2.c \
-	${SWTP6800C}/mp-s.c
-SWTP6800MP-A2 = ${SWTP6800C}/mp-a2.c ${SWTP6800C}/m6800.c ${SWTP6800C}/m6810.c \
-	${SWTP6800C}/bootrom.c ${SWTP6800C}/dc-4.c ${SWTP6800D}/mp-a2_sys.c \
-	${SWTP6800C}/mp-8m.c ${SWTP6800C}/i2716.c ${SWTP6800C}/fd400.c \
-	${SWTP6800C}/mp-s.c ${SWTP6800C}/mp-b2.c
-SWTP6800_OPT = -I ${SWTP6800D}
 
 # 63F09 SoC (this fork only: see CLAUDE.md)
 M63F09D = ${SIMHD}/63F09
-M63F09 = ${M63F09D}/m63f09_cpu.c ${M63F09D}/m63f09_exec.c ${M63F09D}/m63f09_acia.c ${M63F09D}/m63f09_dma.c ${M63F09D}/m63f09_bac.c ${M63F09D}/m63f09_ptm.c ${M63F09D}/m63f09_wdg.c ${M63F09D}/m63f09_pia.c ${M63F09D}/m63f09_amc.c ${M63F09D}/m63f09_spi.c ${M63F09D}/m63f09_twi.c ${M63F09D}/m63f09_ps2.c ${M63F09D}/m63f09_eth.c ${M63F09D}/m63f09_i2s.c ${M63F09D}/m63f09_co.c ${M63F09D}/m63f09_gdb.c ${M63F09D}/m63f09_mmu.c ${M63F09D}/m63f09_sys.c ${M63F09D}/m63f09_dis.c ${M63F09D}/m63f09_fpu.c
+M63F09 = ${M63F09D}/m63f09_cpu.c ${M63F09D}/m63f09_exec.c ${M63F09D}/m63f09_acia.c ${M63F09D}/m63f09_dma.c ${M63F09D}/m63f09_bac.c ${M63F09D}/m63f09_ptm.c ${M63F09D}/m63f09_wdg.c ${M63F09D}/m63f09_pia.c ${M63F09D}/m63f09_amc.c ${M63F09D}/m63f09_comp.c ${M63F09D}/m63f09_gfx.c ${M63F09D}/m63f09_geth.c ${M63F09D}/m63f09_sata.c ${M63F09D}/m63f09_pcie.c ${M63F09D}/m63f09_usb.c ${M63F09D}/m63f09_spi.c ${M63F09D}/m63f09_twi.c ${M63F09D}/m63f09_ps2.c ${M63F09D}/m63f09_eth.c ${M63F09D}/m63f09_i2s.c ${M63F09D}/m63f09_co.c ${M63F09D}/m63f09_gdb.c ${M63F09D}/m63f09_mmu.c ${M63F09D}/m63f09_sys.c ${M63F09D}/m63f09_dis.c ${M63F09D}/m63f09_fpu.c
 # -O3 -flto : the accessors of the other files are inlined in the instruction loop (about +25 % ; not with a debug build, -O0)
-M63F09_OPT = -I ${M63F09D} -DUSE_INT64 -DUSE_ADDR64 ${NETWORK_OPT} $(if $(filter -O0,$(CFLAGS_O)),,-O3 -flto)
+M63F09_OPT = -I ${M63F09D} -DUSE_INT64 -DUSE_ADDR64 ${NETWORK_OPT} $(if $(VIDEO_CCDEFS),-DUSE_SIM_VIDEO ${VIDEO_CCDEFS}) $(if $(filter -O0,$(CFLAGS_O)),,-O3 -flto)
 
 INTELSYSD = ${SIMHD}/Intel-Systems
 INTELSYSC = ${SIMHD}/Intel-Systems/common
@@ -2656,7 +2455,7 @@ PDQ3_OPT = -I ${PDQ3D}
 # Build everything (not the unsupported/incomplete or experimental simulators)
 #
 # 63F09 fork : only the simulators kept as references or templates (see CLAUDE.md, NOTES_63F09_LECTURE.md)
-ALL = m63f09 swtp6800mp-a swtp6800mp-a2 pdp11 vax microvax3900 altairz80
+ALL = m63f09 pdp11 altairz80
 
 #Insert-Extras-Here
 #End-Of-Extras-Insertion
@@ -2771,134 +2570,6 @@ uc15 : $(BIN)uc15$(EXE)
 
 $(BIN)uc15$(EXE) : ${UC15} ${SIM}
 	$(MAKEIT) OPTS="$(UC15_OPT)"
-
-
-microvax3900 : vax
-
-vax : $(BIN)vax$(EXE)
-
-$(BIN)vax$(EXE) : ${VAX} ${SIM} ${BUILD_ROMS}
-	$(MAKEIT) OPTS="$(VAX_OPT)" TEST_NAME=vax-diag ALTNAME=microvax3900
-
-
-microvax2000 : $(BIN)microvax2000$(EXE)
-
-$(BIN)microvax2000$(EXE) : ${VAX410} ${SIM} ${SCSI} ${BUILD_ROMS}
-	$(MAKEIT) OPTS="$(VAX410_OPT)" TEST_NAME=vax-diag
-
-
-infoserver100 : $(BIN)infoserver100$(EXE)
-
-$(BIN)infoserver100$(EXE) : ${VAX420} ${SCSI} ${SIM} ${BUILD_ROMS}
-	$(MAKEIT) OPTS="$(VAX411_OPT)" TEST_NAME=vax-diag
-
-
-infoserver150vxt : $(BIN)infoserver150vxt$(EXE)
-
-$(BIN)infoserver150vxt$(EXE) : ${VAX420} ${SCSI} ${SIM} ${BUILD_ROMS}
-	$(MAKEIT) OPTS="$(VAX412_OPT)" TEST_NAME=vax-diag
-
-
-microvax3100 : $(BIN)microvax3100$(EXE)
-
-$(BIN)microvax3100$(EXE) : ${VAX420} ${SCSI} ${SIM} ${BUILD_ROMS}
-	$(MAKEIT) OPTS="$(VAX41A_OPT)" TEST_NAME=vax-diag
-
-
-microvax3100e : $(BIN)microvax3100e$(EXE)
-
-$(BIN)microvax3100e$(EXE) : ${VAX420} ${SCSI} ${SIM} ${BUILD_ROMS}
-	$(MAKEIT) OPTS="$(VAX41D_OPT)" TEST_NAME=vax-diag
-
-
-vaxstation3100m30 : $(BIN)vaxstation3100m30$(EXE)
-
-$(BIN)vaxstation3100m30$(EXE) : ${VAX420} ${SCSI} ${SIM} ${BUILD_ROMS}
-	$(MAKEIT) OPTS="$(VAX42A_OPT)" TEST_NAME=vax-diag
-
-
-vaxstation3100m38 : $(BIN)vaxstation3100m38$(EXE)
-
-$(BIN)vaxstation3100m38$(EXE) : ${VAX420} ${SCSI} ${SIM} ${BUILD_ROMS}
-	$(MAKEIT) OPTS="$(VAX42B_OPT)" TEST_NAME=vax-diag
-
-
-vaxstation3100m76 : $(BIN)vaxstation3100m76$(EXE)
-
-$(BIN)vaxstation3100m76$(EXE) : ${VAX43} ${SCSI} ${SIM} ${BUILD_ROMS}
-	$(MAKEIT) OPTS="$(VAX43_OPT)" TEST_NAME=vax-diag
-
-
-vaxstation4000m60 : $(BIN)vaxstation4000m60$(EXE)
-
-$(BIN)vaxstation4000m60$(EXE) : ${VAX440} ${SCSI} ${SIM} ${BUILD_ROMS}
-	$(MAKEIT) OPTS="$(VAX46_OPT)" TEST_NAME=vax-diag
-
-
-microvax3100m80 : $(BIN)microvax3100m80$(EXE)
-
-$(BIN)microvax3100m80$(EXE) : ${VAX440} ${SCSI} ${SIM} ${BUILD_ROMS}
-	$(MAKEIT) OPTS="$(VAX47_OPT)" TEST_NAME=vax-diag
-
-
-vaxstation4000vlc : $(BIN)vaxstation4000vlc$(EXE)
-
-$(BIN)vaxstation4000vlc$(EXE) : ${VAX440} ${SCSI} ${SIM} ${BUILD_ROMS}
-	$(MAKEIT) OPTS="$(VAX48_OPT)" TEST_NAME=vax-diag
-
-
-infoserver1000 : $(BIN)infoserver1000$(EXE)
-
-$(BIN)infoserver1000$(EXE) : ${IS1000} ${SCSI} ${SIM} ${BUILD_ROMS}
-	$(MAKEIT) OPTS="$(IS1000_OPT)" TEST_NAME=vax-diag
-
-
-microvax1 : $(BIN)microvax1$(EXE)
-
-$(BIN)microvax1$(EXE) : ${VAX610} ${SIM} ${BUILD_ROMS}
-	$(MAKEIT) OPTS="$(VAX610_OPT)" TEST_NAME=vax-diag
-
-
-rtvax1000 : $(BIN)rtvax1000$(EXE)
-
-$(BIN)rtvax1000$(EXE) : ${VAX630} ${SIM} ${BUILD_ROMS}
-	$(MAKEIT) OPTS="$(VAX620_OPT)" TEST_NAME=vax-diag
-
-
-microvax2 : $(BIN)microvax2$(EXE)
-
-$(BIN)microvax2$(EXE) : ${VAX630} ${SIM} ${BUILD_ROMS}
-	$(MAKEIT) OPTS="$(VAX630_OPT)" TEST_NAME=vax-diag
-
-
-vax730 : $(BIN)vax730$(EXE)
-
-$(BIN)vax730$(EXE) : ${VAX730} ${SIM} ${BUILD_ROMS}
-	$(MAKEIT) OPTS="$(VAX730_OPT)" TEST_NAME=vax-diag
-
-
-vax750 : $(BIN)vax750$(EXE)
-
-$(BIN)vax750$(EXE) : ${VAX750} ${SIM} ${BUILD_ROMS}
-	$(MAKEIT) OPTS="$(VAX750_OPT)" TEST_NAME=vax-diag
-
-
-vax780 : $(BIN)vax780$(EXE)
-
-$(BIN)vax780$(EXE) : ${VAX780} ${SIM} ${BUILD_ROMS}
-	$(MAKEIT) OPTS="$(VAX780_OPT)" TEST_NAME=vax-diag
-
-
-vax8200 : $(BIN)vax8200$(EXE)
-
-$(BIN)vax8200$(EXE) : ${VAX8200} ${SIM} ${BUILD_ROMS}
-	$(MAKEIT) OPTS="$(VAX8200_OPT)" TEST_NAME=vax-diag
-
-
-vax8600 : $(BIN)vax8600$(EXE)
-
-$(BIN)vax8600$(EXE) : ${VAX8600} ${SIM} ${BUILD_ROMS}
-	$(MAKEIT) OPTS="$(VAX8600_OPT)" TEST_NAME=vax-diag
 
 
 nd100 : $(BIN)nd100$(EXE)
@@ -3041,17 +2712,6 @@ sdscp : $(BIN)sdscp$(EXE)
 
 $(BIN)sdscp$(EXE) : ${SDSCP} ${BUILD_ROMS}
 	$(MAKEIT) LNK_OPTS="$(SDSCP_LNK_OPT)" OPTS="$(SDSCP_OPT)" TESTS=0
-
-swtp6800mp-a : $(BIN)swtp6800mp-a$(EXE)
-
-$(BIN)swtp6800mp-a$(EXE) : ${SWTP6800MP-A} ${SIM} ${BUILD_ROMS}
-	$(MAKEIT) OPTS="$(SWTP6800_OPT)"
-
-
-swtp6800mp-a2 : $(BIN)swtp6800mp-a2$(EXE)
-
-$(BIN)swtp6800mp-a2$(EXE) : ${SWTP6800MP-A2} ${SIM} ${BUILD_ROMS}
-	$(MAKEIT) OPTS="$(SWTP6800_OPT)"
 
 
 m63f09 : $(BIN)m63f09$(EXE)
@@ -3221,14 +2881,6 @@ pdp10-ks : $(BIN)pdp10-ks$(EXE)
 $(BIN)pdp10-ks$(EXE) : ${KS10} ${SIM}
 	$(MAKEIT) OPTS="$(KS10_OPT)"
 
-
-
-# Front Panel API Demo/Test program
-
-frontpaneltest : ${BIN}frontpaneltest${EXE} ${BIN}vax${EXE} 
-
-${BIN}frontpaneltest${EXE} : frontpanel/FrontPanelTest.c sim_sock.c sim_frontpanel.c
-	$(MAKEIT) OPTS="$(OS_CURSES_DEFS)" LNK_OPTS="$(OS_CURSES_LDFLAGS)" TESTS=0
 
 else # end of primary make recipies
 

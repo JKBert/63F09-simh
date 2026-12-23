@@ -2,12 +2,15 @@
 ; Copyright (C) 2026 Dr. BERTRAND Joel, Claude
 ACIA0   = $FFFEE000
 ACIA1   = $FFFEE004
+LCTRL   = $FFFE1021             ; LINK_CTRL of the AMC
         .text
         .globl  _start
 _start:
         ldmd    #$31
         lds     #$FFFD0000
         dii
+        lda     #$04            ; the ACIA1 to its outside port, not to the companion (the monitor does it on the SoC)
+        sta     LCTRL
         ldx     #ACIA0
         ldy     #ACIA1
         lda     #$03
