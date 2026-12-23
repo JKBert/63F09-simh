@@ -1872,40 +1872,6 @@ PDP9_OPT = -DPDP9 -I ${PDP18BD}
 PDP15_OPT = -DPDP15 -I ${PDP18BD}
 
 
-PDP11D = ${SIMHD}/PDP11
-PDP11 = ${PDP11D}/pdp11_fp.c ${PDP11D}/pdp11_cpu.c ${PDP11D}/pdp11_dz.c \
-	${PDP11D}/pdp11_cis.c ${PDP11D}/pdp11_lp.c ${PDP11D}/pdp11_rk.c \
-	${PDP11D}/pdp11_rl.c ${PDP11D}/pdp11_rp.c ${PDP11D}/pdp11_rpb.c \
-	${PDP11D}/pdp11_rx.c ${PDP11D}/pdp11_stddev.c ${PDP11D}/pdp11_sys.c \
-	${PDP11D}/pdp11_tc.c ${PDP11D}/pdp11_tm.c ${PDP11D}/pdp11_ts.c \
-	${PDP11D}/pdp11_io.c ${PDP11D}/pdp11_rq.c ${PDP11D}/pdp11_tq.c \
-	${PDP11D}/pdp11_pclk.c ${PDP11D}/pdp11_ry.c ${PDP11D}/pdp11_pt.c \
-	${PDP11D}/pdp11_hk.c ${PDP11D}/pdp11_xq.c ${PDP11D}/pdp11_xu.c \
-	${PDP11D}/pdp11_vh.c ${PDP11D}/pdp11_rh.c ${PDP11D}/pdp11_tu.c \
-	${PDP11D}/pdp11_cpumod.c ${PDP11D}/pdp11_cr.c ${PDP11D}/pdp11_rf.c \
-	${PDP11D}/pdp11_dl.c ${PDP11D}/pdp11_ta.c ${PDP11D}/pdp11_rc.c \
-	${PDP11D}/pdp11_kg.c ${PDP11D}/pdp11_ke.c ${PDP11D}/pdp11_dc.c \
-	${PDP11D}/pdp11_dmc.c ${PDP11D}/pdp11_kmc.c ${PDP11D}/pdp11_dup.c \
-	${PDP11D}/pdp11_rs.c ${PDP11D}/pdp11_vt.c ${PDP11D}/pdp11_td.c \
-	${PDP11D}/pdp11_io_lib.c ${PDP11D}/pdp11_rom.c ${PDP11D}/pdp11_ch.c \
-	${PDP11D}/pdp11_dh.c ${PDP11D}/pdp11_ng.c ${PDP11D}/pdp11_daz.c \
-	${PDP11D}/pdp11_tv.c ${PDP11D}/pdp11_mb.c ${PDP11D}/pdp11_rr.c \
-	${PDP11D}/pdp11_kwv11.c \
-	${DISPLAYL} ${DISPLAYNG} ${DISPLAYVT} $(NETWORK_DEPS)
-PDP11_OPT = -DVM_PDP11 -I ${PDP11D} ${NETWORK_OPT} ${DISPLAY_OPT}
-
-
-UC15D = ${SIMHD}/PDP11
-UC15 = ${UC15D}/pdp11_cis.c ${UC15D}/pdp11_cpu.c \
-	${UC15D}/pdp11_cpumod.c ${UC15D}/pdp11_cr.c \
-	${UC15D}/pdp11_fp.c ${UC15D}/pdp11_io.c \
-	${UC15D}/pdp11_io_lib.c ${UC15D}/pdp11_lp.c \
-	${UC15D}/pdp11_rh.c ${UC15D}/pdp11_rk.c \
-	${UC15D}/pdp11_stddev.c ${UC15D}/pdp11_sys.c \
-	${UC15D}/pdp11_uc15.c
-UC15_OPT = -DVM_PDP11 -DUC15 -I ${UC15D} -I ${PDP18BD}
-
-
 PDP10D = ${SIMHD}/PDP10
 PDP10 = ${PDP10D}/pdp10_fe.c ${PDP11D}/pdp11_dz.c ${PDP10D}/pdp10_cpu.c \
 	${PDP10D}/pdp10_ksio.c ${PDP10D}/pdp10_lp20.c ${PDP10D}/pdp10_mdfp.c \
@@ -2134,44 +2100,6 @@ ALTAIR8800 = \
     ${ALTAIR8800D}/tarbell_fdc.c \
     ${ALTAIR8800D}/wd_17xx.c
 ALTAIR8800_OPT = $(ALTAIR8800_GCC_OPT) -I ${ALTAIR8800D} -DUSE_SIM_VIDEO ${VIDEO_CCDEFS}
-
-
-ALTAIRZ80D = ${SIMHD}/AltairZ80
-ALTAIRZ80 = ${ALTAIRZ80D}/altairz80_cpu.c ${ALTAIRZ80D}/altairz80_cpu_nommu.c \
-	${ALTAIRZ80D}/s100_dazzler.c \
-	${ALTAIRZ80D}/s100_tuart.c \
-	${ALTAIRZ80D}/s100_jair.c \
-	${ALTAIRZ80D}/sol20.c \
-	${ALTAIRZ80D}/s100_vdm1.c \
-	${ALTAIRZ80D}/mmd.c \
-	${ALTAIRZ80D}/s100_dj2d.c \
-	${ALTAIRZ80D}/s100_djhdc.c \
-	${ALTAIRZ80D}/altairz80_dsk.c ${ALTAIRZ80D}/disasm.c \
-	${ALTAIRZ80D}/altairz80_sio.c ${ALTAIRZ80D}/altairz80_sys.c \
-	${ALTAIRZ80D}/altairz80_hdsk.c ${ALTAIRZ80D}/altairz80_net.c \
-	${ALTAIRZ80D}/s100_hayes.c ${ALTAIRZ80D}/s100_2sio.c ${ALTAIRZ80D}/s100_pmmi.c\
-	${ALTAIRZ80D}/flashwriter2.c ${ALTAIRZ80D}/i86_decode.c \
-	${ALTAIRZ80D}/i86_ops.c ${ALTAIRZ80D}/i86_prim_ops.c \
-	${ALTAIRZ80D}/i8272.c ${ALTAIRZ80D}/insnsd.c ${ALTAIRZ80D}/altairz80_mhdsk.c \
-	${ALTAIRZ80D}/ibc.c ${ALTAIRZ80D}/ibc_mcc_hdc.c ${ALTAIRZ80D}/ibc_smd_hdc.c \
-	${ALTAIRZ80D}/mfdc.c ${ALTAIRZ80D}/n8vem.c ${ALTAIRZ80D}/vfdhd.c \
-	${ALTAIRZ80D}/s100_disk1a.c ${ALTAIRZ80D}/s100_disk2.c ${ALTAIRZ80D}/s100_disk3.c \
-	${ALTAIRZ80D}/s100_fif.c ${ALTAIRZ80D}/s100_mdriveh.c \
-	${ALTAIRZ80D}/s100_icom.c \
-	${ALTAIRZ80D}/s100_jadedd.c \
-	${ALTAIRZ80D}/s100_mdsa.c \
-	${ALTAIRZ80D}/s100_mdsad.c ${ALTAIRZ80D}/s100_selchan.c \
-	${ALTAIRZ80D}/s100_ss1.c ${ALTAIRZ80D}/s100_64fdc.c \
-	${ALTAIRZ80D}/s100_scp300f.c \
-	${ALTAIRZ80D}/s100_tarbell.c \
-	${ALTAIRZ80D}/s100_tdd.c \
-	${ALTAIRZ80D}/wd179x.c ${ALTAIRZ80D}/s100_hdc1001.c \
-	${ALTAIRZ80D}/s100_if3.c ${ALTAIRZ80D}/s100_adcs6.c \
-	${ALTAIRZ80D}/m68k/m68kcpu.c ${ALTAIRZ80D}/m68k/m68kdasm.c ${ALTAIRZ80D}/m68k/m68kasm.c \
-	${ALTAIRZ80D}/m68k/m68kopac.c ${ALTAIRZ80D}/m68k/m68kopdm.c \
-	${ALTAIRZ80D}/m68k/softfloat/softfloat.c \
-	${ALTAIRZ80D}/m68k/m68kopnz.c ${ALTAIRZ80D}/m68k/m68kops.c ${ALTAIRZ80D}/m68ksim.c
-ALTAIRZ80_OPT = -I ${ALTAIRZ80D} -DUSE_SIM_VIDEO ${VIDEO_CCDEFS}
 
 
 GRID = ${SIMHD}/GRI
@@ -2455,7 +2383,7 @@ PDQ3_OPT = -I ${PDQ3D}
 # Build everything (not the unsupported/incomplete or experimental simulators)
 #
 # 63F09 fork : only the simulators kept as references or templates (see CLAUDE.md, NOTES_63F09_LECTURE.md)
-ALL = m63f09 pdp11 altairz80
+ALL = m63f09
 
 #Insert-Extras-Here
 #End-Of-Extras-Insertion
@@ -2548,14 +2476,6 @@ $(BIN)tt2500$(EXE) : ${TT2500} ${SIM}
 	$(MAKEIT) OPTS="$(TT2500_OPT)"
 
 
-pdp11 : $(BIN)pdp11$(EXE) $(if $(GPIO_AVAILABLE),pidp11-frontpanel)
-
-$(BIN)pdp11$(EXE) : ${PDP11} ${SIM} ${BUILD_ROMS}
-	$(MAKEIT) OPTS="$(PDP11_OPT)"
-
-pidp11-frontpanel : $(BIN)pidp11-frontpanel$(EXE)
-
-$(BIN)pidp11-frontpanel$(EXE) : 
   ifneq (,$(RASPBERRY_PI_SYSTEM))
 		mkdir -p $(BIN)frontpanels/ && test ! -d $(BIN)frontpanels/pidp11-frontpanel && git clone https://github.com/hammurabi-mendes/pidp-frontpanel $(BIN)frontpanels/pidp11-frontpanel
 		cp $(BIN)../sim_frontpanel.* $(BIN)frontpanels/pidp11-frontpanel/
@@ -2565,11 +2485,6 @@ $(BIN)pidp11-frontpanel$(EXE) :
   else
 		$(error The pidp11-frontpanel is only available on Raspberry Pi systems)
   endif
-
-uc15 : $(BIN)uc15$(EXE)
-
-$(BIN)uc15$(EXE) : ${UC15} ${SIM}
-	$(MAKEIT) OPTS="$(UC15_OPT)"
 
 
 nd100 : $(BIN)nd100$(EXE)
@@ -2670,12 +2585,6 @@ altair8800 : $(BIN)altair8800$(EXE)
 
 $(BIN)altair8800$(EXE) : ${ALTAIR8800} ${SIM}
 	$(MAKEIT) OPTS="$(ALTAIR8800_OPT)"
-
-
-altairz80 : $(BIN)altairz80$(EXE)
-
-$(BIN)altairz80$(EXE) : ${ALTAIRZ80} ${SIM}
-	$(MAKEIT) OPTS="$(ALTAIRZ80_OPT)"
 
 
 gri : $(BIN)gri$(EXE)

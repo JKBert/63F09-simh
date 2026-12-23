@@ -238,8 +238,8 @@ l'exécution par `dlopen`, `EXPECT` fonctionne). Les fusions avec l'amont produi
 répertoires supprimés : les résoudre par `git rm`.
 
 **`VAX` et `swtp6800` retirés le 2026-12-23** (demande de l'utilisateur), avec leurs cibles du `makefile` (dont `frontpaneltest`, qui
-demandait le VAX) et leurs 28 entrées de `sim_BuildROMs.c`. Restent `PDP11` et `AltairZ80` ; `pdp11` ne se compile plus depuis le retrait
-de `display/` (2026-11-10).
+demandait le VAX) et leurs 28 entrées de `sim_BuildROMs.c`. **Puis `PDP11` et `AltairZ80`**
+le même jour : il ne reste que le simulateur `m63f09` (`ALL = m63f09` ; `make` seul le construit).
 
 ## Avancement
 
