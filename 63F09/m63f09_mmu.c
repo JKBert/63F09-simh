@@ -37,10 +37,9 @@
    the ring was.
 
    Register map: +12 INDIRECTIONS, PAYLOAD of ring r at $010 + 4r (MSB first, the last byte commits, ring = A(3:2)), the context engine at
-   $020-$037, and the windows of the tables $100-$FFF (LEGACY_WINDOWS = true, the way the manual creates the entries).  Both ways of
-   writing an entry work at the same time, as in 63F29.vhd with LEGACY_WINDOWS = true (default of the simulator).  SET MMU NOLEGACY
-   gives the SoC synthesised with LEGACY_WINDOWS = false (default of the generic in 63F29.vhd): no windows, every address that is not
-   decoded reads $FF.
+   $020-$037.  The SoC is synthesised with LEGACY_WINDOWS = false (63F29.vhd, revision 1.34): no windows, every address that is not
+   decoded reads $FF ; it is the default of the simulator.  SET MMU LEGACY adds the old windows of the tables $100-$FFF (a 63F29
+   synthesised with LEGACY_WINDOWS = true), for programs written for them : they do NOT work on the SoC.
    Context engine (manual, chapter MMU, "Le moteur de contextes" ; 63F29.vhd ENGINE_REG, store CTX_STORE_63F8X of 63F81.vhd): a store of
    SET MMU SLOTS=n slots (256 in the SoC) shared by all the cores, one slot = the 64 entries of one ring of one task (payload, tag, age),
    tagged by a 16-bit task number whose bits 15-14 are the ring.  CTX_CMD: 0 NOP, 1 SAVE, 2 LOAD, 3 SWAP, 4 DROP, 5 CLEAR (the core is held
@@ -90,7 +89,7 @@ typedef struct {
 } slot_t;
 static slot_t store[MAXSLOTS];
 static int nslots = 256;                                /* SLOTS of CTX_STORE_63F8X in the SoC (BAC 63F81) */
-static int legacy = 1;                                  /* LEGACY_WINDOWS (SET MMU NOLEGACY: false) */
+static int legacy = 0;                                  /* LEGACY_WINDOWS (SET MMU NOLEGACY: false) */
 static int reserved_slot[M63_MAXCORES];                 /* the slot of a FILL in progress, -1 */
 
 extern DEVICE mmu_dev;
@@ -710,8 +709,8 @@ UNIT mmu_unit[M63_MAXCORES] = {
 
 MTAB mmu_mod[] = {
     { MTAB_XTD | MTAB_VDV | MTAB_NMO | MTAB_SHP, 1, "LEGACY", "LEGACY", &mmu_set_legacy, &mmu_show_legacy, NULL,
-      "Windows of the tables $100-$FFF too (LEGACY_WINDOWS = true, default)" },
-    { MTAB_XTD | MTAB_VDV | MTAB_NMO, 0, NULL, "NOLEGACY", &mmu_set_legacy, NULL, NULL, "Compact map only (LEGACY_WINDOWS = false)" },
+      "Old windows of the tables $100-$FFF too (LEGACY_WINDOWS = true, not the SoC)" },
+    { MTAB_XTD | MTAB_VDV | MTAB_NMO, 0, NULL, "NOLEGACY", &mmu_set_legacy, NULL, NULL, "Compact map only (LEGACY_WINDOWS = false, as the SoC, default)" },
     { MTAB_XTD | MTAB_VDV | MTAB_VALR, 0, "SLOTS", "SLOTS=n", &mmu_set_slots, &mmu_show_slots, NULL,
       "Slots of the context store of the BAC (256 in the SoC)" },
     { 0 }

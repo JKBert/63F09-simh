@@ -359,8 +359,9 @@ le même jour : il ne reste que le simulateur `m63f09` (`ALL = m63f09` ; `make` 
   - **PTM 63F40** (`m63f09_ptm.c`, PTM0 `$FFFED000` EIRQ21, PTM1 `+8` EIRQ20) : `run_ptm.py` 16 valeurs identiques au RTL à 1 près. Défaut du VHDL trouvé (RELOAD et remise à zéro logicielle forçaient la bascule `SET_IRQ`), **corrigé dans `rtl/63F40.vhd`** ; le simulateur suit le comportement corrigé.
   - **Chien de garde 63F46** (`m63f09_wdg.c`, `$FFFE9000`) : remise à zéro du SoC, RAM conservée, `ACT` à 1 après ; identique au RTL.
   - **Moteur et magasin de contextes** (`m63f09_mmu.c`) : commandes de `CTX_CMD`, `CTX_STATUS`, recherche en arrière-plan, `SPILL`/`FILL` par le canal de contextes du DMA (image de 512 octets gros-boutiste), 256 emplacements
-    (`SET MMU SLOTS=n`) ; `run_ctxeng.py` : 32 octets d'état et l'image identiques au RTL. Carte : registres `PAYLOAD` `$010`-`$01F` toujours ; fenêtres `$100`-`$FFF` (`LEGACY_WINDOWS`) **présentes par défaut** (`SET MMU LEGACY`,
-    le manuel crée les entrées par elles) ; `SET MMU NOLEGACY` donne la MMU synthétisée sans fenêtres (utilisé par `run_ctxeng.py` et `run_prog.py`).
+    (`SET MMU SLOTS=n`) ; `run_ctxeng.py` : 32 octets d'état et l'image identiques au RTL. Carte : registres `PAYLOAD` `$010`-`$01F` toujours ; fenêtres `$100`-`$FFF` (`LEGACY_WINDOWS`) **absentes par défaut**, comme
+    dans le SoC (`63F29.vhd` 1.34, 2026-11-21) ; `SET MMU LEGACY` les ajoute (utilisé par `run_mmu_exp.py`, dont les programmes de `regress` en dépendent). Le défaut a été `LEGACY` jusqu'au 2026-12-23 : un programme
+    écrit pour les fenêtres marchait dans SIMH et pas sur le matériel.
   - **SLEEP** (BAC, registres base+32 à +43 acceptés par le propriétaire, `TDIV` en bit 7 de `WAKE_MASK`) : modes 1 à 3, figement des périphériques en modes 2-3, reverrouillage (`SET BAC RELOCK=us`), sources du masque,
     broches par `SET BAC ASSERT=` / `RELEASE=` ; `run_sleep.py [--rtl]` (`sleep.s`, `sleep2.s`, `sync.s`). Le VHDL est écrit et installé dans `rtl/` (`binutils-gdb/CLAUDE.md` révision 108) ; SIMH et RTL concordent.
   - **PIA 63F21** (`m63f09_pia.c`, un périphérique `PIA` à cinq unités, `$FFFEF000 + 2n`, EIRQ19-16 et EIRQ8) : registres, drapeaux de `C1`/`C2`, interruption,
@@ -449,6 +450,7 @@ quand le RTL peut les jouer. **M1 est fonctionnellement terminé** : les 546 mn�
 | `run_acia.py` | ACIA0 : entrée par un tube sur stdin (écho par scrutation) et interruption de réception sur EIRQ23 (écho par le gestionnaire) | auto-contrôle, 2 / 2 |
 | `run_mmu.py` | MMU : FUSE (0 à 80 cycles), RTI vers un autre anneau, fautes de page rejouées | auto-contrôle, 34 / 34 |
 | `run_mmu_exp.py` | MMU : 13 programmes de `regress/asm` contre leurs `.exp` (modèle Python) | 0 écart |
+| `run_comp_dbg.py` | maître de mise au point 63F99 du compagnon sur l'ACIA1 (`LINK_CTRL` bit 2 = 0), trames de `tools/cp_proto.py` | auto-contrôle, 18 / 18 |
 | `run_dma.py` | DMA 63F44 : copies (alignée, non alignée, décrément, fixe, rafale), causes d'erreur, abandon, canaux multiples, chaînage, interruption | auto-contrôle, 19 / 19 |
 | `run_smp.py` | BAC et deux cœurs : `LOCK`, registres, routage des interruptions, chien de garde | identiques (`--rtl`) |
 | `run_ptm.py` | PTM 63F40 : registre de transfert, modes, prédiviseur, interruption | 16 / 16 à 1 près (`--rtl`) |

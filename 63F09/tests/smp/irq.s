@@ -1,5 +1,5 @@
 ; irq.s : routing of EIRQ23 (ACIA0, transmitter empty with TIE) by the BAC between two cores.  Each interrupt is logged with the
-; number of the core that served it ($FFFC0110..).  Masks: $FF (round robin), $02, $00 (last core again), $01.
+; number of the core that served it ($FFFC0110..).  Masks: $FF (round robin), $02, $01 ($00, no core: reroute.s).
 ; Copyright (C) 2026 Dr. BERTRAND Joel, Claude
 BAC     = $FFFEA000
 ACIA    = $FFFEE000
@@ -39,9 +39,6 @@ w0:     tst     READY
         bsr     burst           ; mask $FF
         lda     #$02
         sta     BAC+$1C
-        ldb     #3
-        bsr     burst
-        clr     BAC+$1C
         ldb     #3
         bsr     burst
         lda     #$01

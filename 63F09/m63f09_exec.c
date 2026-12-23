@@ -967,6 +967,8 @@ static void take_vector (ctx_t *x, int vec)
         x->upper = 0;
     } else
         x->pc = v;
+    if (x->c->md & MD_IS)                               /* S_LOADED_CLR: no request until S is used again, LDMD is allowed */
+        x->c->s_loaded = 0;
 }
 
 /* Full exception: frame, masks, vector.  x->pc is the PC to stack. */
@@ -1038,6 +1040,8 @@ static int find_int (m63f09_core_t *c, int *vec, int *full)
 {
     int i;
 
+    if ((c->md & MD_IS) && !c->s_loaded)                /* MD(IS): the requests are not received (63F09.vhd) */
+        return 0;
     if (c->nmi_pend && c->s_loaded) {
         *vec = V_NMI;
         *full = 1;

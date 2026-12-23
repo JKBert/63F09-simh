@@ -59,7 +59,7 @@ try:
     time.sleep(1.0)
     res = os.path.join(tmp, 'res.bin')
     open(os.path.join(tmp, 's.ini'), 'w').write(
-        'set cpu extbase=F00000000\nset cpu extmem=1\nset mmu legacy\nset comp enable\nload %s\nreset\ngo\n'
+        'set cpu extbase=F00000000\nset cpu extmem=1\nset comp enable\nload %s\nreset\ngo\n'
         'dump %s FFFFC0100-FFFFC01FF\nquit\n' % (elf, res))
     sim = subprocess.Popen([M.SIM, os.path.join(tmp, 's.ini')], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                            stderr=subprocess.STDOUT, text=True, env=env)

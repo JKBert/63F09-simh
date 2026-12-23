@@ -58,7 +58,7 @@ ok = got == WANT_PS2
 msg = '%-6s   %s' % ('ps2', 'OK' if ok else 'FAIL %s' % got.hex())
 bad += 0 if ok else 1
 if '--rtl' in sys.argv:
-    r = subprocess.run([EMU, '--ncpus', '2', '--elf', elf, '--ticks', '200000000', '--peek', '0x%X:%d' % (RES, len(WANT_PS2))],
+    r = subprocess.run([EMU, '--ncpus', '2', '--elf', elf, '--ticks', '8000000000', '--peek', '0x%X:%d' % (RES, len(WANT_PS2))],
                        capture_output=True, text=True, timeout=3600)
     ref = bytearray()
     for line in (r.stdout + r.stderr).splitlines():

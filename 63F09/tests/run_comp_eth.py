@@ -215,7 +215,7 @@ if tmp is None:
     sys.exit(elf)
 res, dump = os.path.join(tmp, 'res.bin'), os.path.join(tmp, 'mem.bin')
 open(os.path.join(tmp, 's.ini'), 'w').write(
-    'set cpu extbase=F00000000\nset cpu extmem=1\nset mmu legacy\nset comp enable\nset comp mem=1\nset geth loop\nload %s\nreset\n'
+    'set cpu extbase=F00000000\nset cpu extmem=1\nset comp enable\nset comp mem=1\nset geth loop\nload %s\nreset\n'
     'go\ndump %s %X-%X\ndump %s 0-%X\nquit\n' % (elf, res, M.RESULT, M.RESULT + 51, dump, PAGES * 0x1000 - 1))
 r = subprocess.run([M.SIM, os.path.join(tmp, 's.ini')], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=300)
 if '-v' in sys.argv:

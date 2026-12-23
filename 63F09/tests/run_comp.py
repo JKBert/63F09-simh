@@ -76,7 +76,7 @@ def run(tmp, elf, enable):
     if os.path.exists(out):
         os.remove(out)
     setup = 'set comp enable\nset comp mem=16\n' if enable else ''
-    open(os.path.join(tmp, 's.ini'), 'w').write('set cpu extbase=F00000000\nset cpu extmem=1\nset mmu legacy\n%sload %s\nreset\ngo\ndump %s %X-%X\nquit\n'
+    open(os.path.join(tmp, 's.ini'), 'w').write('set cpu extbase=F00000000\nset cpu extmem=1\n%sload %s\nreset\ngo\ndump %s %X-%X\nquit\n'
                                                % (setup, elf, out, M.RESULT, M.RESULT + N - 1))
     r = subprocess.run([M.SIM, os.path.join(tmp, 's.ini')], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=120)
     if '-v' in sys.argv:

@@ -106,7 +106,7 @@ if tmp is None:
     sys.exit(elf)
 res = os.path.join(tmp, 'res.bin')
 open(os.path.join(tmp, 's.ini'), 'w').write(
-    'set cpu extbase=F00000000\nset cpu extmem=1\nset mmu legacy\nset comp enable\nset comp mem=1\nset pcie card\nload %s\n'
+    'set cpu extbase=F00000000\nset cpu extmem=1\nset comp enable\nset comp mem=1\nset pcie card\nload %s\n'
     'reset\ngo\ndump %s %X-%X\nquit\n' % (elf, res, M.RESULT, M.RESULT + 4 * len(want) - 1))
 r = subprocess.run([M.SIM, os.path.join(tmp, 's.ini')], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=300)
 if '-v' in sys.argv:

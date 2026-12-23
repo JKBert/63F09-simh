@@ -157,7 +157,7 @@ static uint8 *map_byte (t_addr pa, int for_write_dbg, int for_write)
     if (pa < PA_RAM_BASE && m63f09_amc_any && m63f09_amc_byte_side (pa))  /* a byte window of the AMC (m63f09_amc.c) */
         return for_write_dbg ? m63f09_amc_byte_ptr_dbg (pa) : m63f09_amc_byte_ptr (pa);
     if (pa < PA_RAM_BASE && m63f09_comp_link && !(m63f09_amc_any && m63f09_amc_window (pa) >= 0))
-        return m63f09_comp_ptr (pa);                    /* outside the windows : the link */
+        return m63f09_comp_ptr (m63f09_comp_alias (pa));    /* outside the windows : the link */
     if (ext_mem && pa >= ext_base && pa - ext_base < ext_size)
         return &ext_mem[pa - ext_base];
     if (for_write_dbg && pa < PA_RAM_BASE)              /* loader and DEPOSIT : a memory or the NOR of the byte side, no window */
@@ -178,7 +178,7 @@ int m63f09_read8 (t_addr pa, uint8 *val)
     if ((pa & PA_MASK) < PA_RAM_BASE && m63f09_amc_any && m63f09_amc_byte_side (pa & PA_MASK))
         return m63f09_amc_byte_rd (pa & PA_MASK, val);  /* byte side : the NOR, or $FF (no memory there) */
     if ((pa & PA_MASK) < PA_RAM_BASE && m63f09_comp_link && !(m63f09_amc_any && m63f09_amc_window (pa & PA_MASK) >= 0))
-        return m63f09_comp_rd (pa & PA_MASK, val);                       /* registers of the companion, or out of its memory */
+        return m63f09_comp_rd (m63f09_comp_alias (pa & PA_MASK), val);                       /* registers of the companion, or out of its memory */
     k = io_find (pa & PA_MASK);
     if (k >= 0 && io_tab[k].rd) {
         int r = io_tab[k].rd (io_tab[k].ctx, (uint32) ((pa & PA_MASK) - io_tab[k].base), val);
@@ -203,7 +203,7 @@ int m63f09_write8 (t_addr pa, uint8 val)
     if ((pa & PA_MASK) < PA_RAM_BASE && m63f09_amc_any && m63f09_amc_byte_side (pa & PA_MASK))
         return m63f09_amc_byte_wr (pa & PA_MASK, val);  /* byte side : the NOR, or lost (no memory there) */
     if ((pa & PA_MASK) < PA_RAM_BASE && m63f09_comp_link && !(m63f09_amc_any && m63f09_amc_window (pa & PA_MASK) >= 0))
-        return m63f09_comp_wr (pa & PA_MASK, val);                       /* registers of the companion, or out of its memory */
+        return m63f09_comp_wr (m63f09_comp_alias (pa & PA_MASK), val);                       /* registers of the companion, or out of its memory */
     k = io_find (pa & PA_MASK);
     if (k >= 0 && io_tab[k].wr) {
         int r = io_tab[k].wr (io_tab[k].ctx, (uint32) ((pa & PA_MASK) - io_tab[k].base), val);

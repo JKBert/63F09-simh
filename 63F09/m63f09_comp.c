@@ -54,6 +54,7 @@ static uint8 *comp_mem = NULL;
 static uint32 comp_mb = 256;                            /* SET COMP MEM=n ; the memory is allocated at the first use */
 static void comp_hw_reset (void);
 static uint8 comp_ctrl = 0;                             /* LINK_CTRL of the AMC */
+static uint32 comp_alias_on = 1;                        /* slot 15, register 7 : the alias of the SoC without MMU */
 static const m63f09_comp_slot_t *comp_slot[NSLOT];
 
 static struct {
@@ -85,6 +86,8 @@ static void comp_hw_reset (void)
 /* LINK_CTRL of the AMC has been written (or reset) */
 void m63f09_comp_ctrl (uint8 link_ctrl)
 {
+    if (!(link_ctrl & 2))                               /* the link in reset : the alias comes back */
+        comp_alias_on = 1;
     if (m63f09_comp_present () && (comp_ctrl & 2) && !(link_ctrl & 2))
         comp_hw_reset ();
     comp_ctrl = link_ctrl;
@@ -116,16 +119,36 @@ static uint32 map_rd (int reg, int hi)
     case 4: return (uint32) (comp.oor_addr >> 32) & 0xF;
     case 5: return comp.oor_count;
     case 6: return comp.irq;
+    case 7: return comp_alias_on;
     default: return 0xFFFFFFFF;
     }
 }
 
 static void map_wr (int reg, int hi, uint32 val)
 {
+    if (reg == 7 && !hi)
+        comp_alias_on = val & 1;
     if ((reg & 7) == 2 && (val & 1)) {
         comp.oor = 0;
         comp.oor_count = 0;
     }
+}
+
+/* The link only (74F151.vhd) : the physical addresses $F_xxxx_xxxx of a SoC without MMU reach the memory ($F_0000_0000, 2 GiB), the
+   frame memory ($F_D000_0000, 32 MiB) and the registers ($F_E000_0000, 512 KiB) */
+t_addr m63f09_comp_alias (t_addr pa)
+{
+    t_uint64 a = pa;
+
+    if (!comp_alias_on || (a >> 32) != 0xF)
+        return pa;
+    if (!(a & 0x80000000u))
+        return (t_addr) (a & 0x7FFFFFFFu);
+    if ((a & 0xFFF80000u) == 0xE0000000u)
+        return (t_addr) (0xE00000000ULL | (a & 0x7FFFF));
+    if ((a & 0xFE000000u) == 0xD0000000u)
+        return (t_addr) (0xD00000000ULL | (a & 0x1FFFFFF));
+    return pa;
 }
 
 static const m63f09_comp_slot_t map_slot = { map_rd, map_wr, NULL, 0 };
@@ -295,8 +318,248 @@ int m63f09_comp_wr (t_addr pa, uint8 val)
     return 0;
 }
 
+/* The debug master 63F99 (63F99.vhd ; protocol : tools/cp_proto.py of the companion and SPEC_MONITEUR.md, section 10), on the serial
+   line of the ACIA1 while LINK_CTRL bit 2 = 0.  It depends on the oscillator of the companion only : the memory answers even while the
+   link is held in reset (the registers do not, in this model).  Request $A5 CMD LEN(2) ADDR(5) data CRC ; response $5A STATUS LEN(2)
+   data CRC.  1.5 Mbaud : a byte sent at another rate is lost.  A request that stops for 10 ms is forgotten.  Not modelled : the time of
+   the accesses, the time-out of the internal bus, the effect of the command RESET. */
+#define DBG_MAXLEN      256
+#define DBG_INFO        0
+#define DBG_RD          1
+#define DBG_WR          2
+#define DBG_FILL        3
+#define DBG_CRC         4
+#define DBG_MEMTEST     5
+#define DBG_RESET       6
+#define DBG_ST_OK       0
+#define DBG_ST_CRC      1
+#define DBG_ST_OP       2
+#define DBG_ST_LEN      3
+
+static struct {
+    uint8 req[9 + DBG_MAXLEN + 2], rsp[4 + DBG_MAXLEN + 2];
+    uint32 n;                                           /* bytes of the request received */
+    uint32 rn, rp;                                      /* bytes of the response, and sent */
+    double last;
+} dbg;
+
+static uint16 dbg_crc16 (const uint8 *p, uint32 n)
+{
+    uint32 c = 0xFFFF, i;
+    int b;
+
+    for (i = 0; i < n; i++)
+        for (c ^= (uint32) p[i] << 8, b = 0; b < 8; b++)
+            c = (c & 0x8000) ? ((c << 1) ^ 0x1021) & 0xFFFF : (c << 1) & 0xFFFF;
+    return (uint16) c;
+}
+
+static uint8 dbg_get (t_uint64 a)
+{
+    uint8 v = 0xFF, *p = dma_ptr (a);
+
+    if (p)
+        return *p;
+    if ((comp_ctrl & 2) && (p = m63f09_comp_ptr ((t_addr) a)) != NULL)
+        return *p;
+    m63f09_comp_rd ((t_addr) a, &v);
+    return v;
+}
+
+static void dbg_put (t_uint64 a, uint8 v)
+{
+    uint8 *p = dma_ptr (a);
+
+    if (!p && (comp_ctrl & 2))
+        p = m63f09_comp_ptr ((t_addr) a);
+    if (p)
+        *p = v;
+    else
+        m63f09_comp_wr ((t_addr) a, v);
+}
+
+static void dbg_respond (int status, const uint8 *data, uint32 n)
+{
+    uint16 c;
+
+    dbg.rsp[0] = 0x5A;
+    dbg.rsp[1] = (uint8) status;
+    dbg.rsp[2] = (uint8) (n >> 8);
+    dbg.rsp[3] = (uint8) n;
+    if (n)
+        memcpy (dbg.rsp + 4, data, n);
+    c = dbg_crc16 (dbg.rsp, 4 + n);
+    dbg.rsp[4 + n] = (uint8) (c >> 8);
+    dbg.rsp[5 + n] = (uint8) c;
+    dbg.rn = 6 + n;
+    dbg.rp = 0;
+}
+
+static uint32 dbg_be32 (const uint8 *p)
+{
+    return ((uint32) p[0] << 24) | ((uint32) p[1] << 16) | ((uint32) p[2] << 8) | p[3];
+}
+
+/* The word written by MEMTEST in its first pass, at the word address w (PATTERN of 63F99.vhd) */
+static t_uint64 dbg_pattern (uint32 w)
+{
+    uint32 hi = ((~w & 0xFFFF) << 16) | (w >> 16);
+
+    return ((t_uint64) hi << 32) | (w ^ 0xA55AC33Cu);
+}
+
+static void dbg_memtest (t_uint64 a, uint32 total)
+{
+    uint8 res[9];
+    uint32 errs = 0, o, pass;
+    t_uint64 bad = 0xFFFFFFFFFFULL, w, got;
+    int i;
+
+    for (pass = 0; pass < 4; pass++)                    /* write, check, write inverted, check */
+        for (o = 0; o < total; o += 8) {
+            w = dbg_pattern ((uint32) ((a + o) >> 3));
+            if (pass >= 2)
+                w = ~w;
+            if (!(pass & 1))
+                for (i = 0; i < 8; i++)
+                    dbg_put ((a + o + i) & PA_MASK, (uint8) (w >> (8 * i)));
+            else {
+                for (got = 0, i = 0; i < 8; i++)
+                    got |= (t_uint64) dbg_get ((a + o + i) & PA_MASK) << (8 * i);
+                if (got != w && errs++ == 0)
+                    bad = a + o;
+            }
+        }
+    for (i = 0; i < 4; i++)
+        res[i] = (uint8) (errs >> (24 - 8 * i));
+    for (i = 0; i < 5; i++)
+        res[4 + i] = (uint8) (bad >> (32 - 8 * i));
+    dbg_respond (DBG_ST_OK, res, 9);
+}
+
+static void dbg_execute (uint32 len)
+{
+    uint8 cmd = dbg.req[1], *data = dbg.req + 9, res[DBG_MAXLEN];
+    uint32 op = cmd & 15, width = 1u << ((cmd >> 4) & 3), total = 0, i, crc;
+    t_uint64 a = 0;
+    int b, released = (comp_ctrl & 2) != 0;
+
+    for (i = 4; i < 9; i++)
+        a = (a << 8) | dbg.req[i];
+    if (len > DBG_MAXLEN || (cmd & 0xC0) || (a >> 36)) {
+        dbg_respond (DBG_ST_LEN, NULL, 0);
+        return;
+    }
+    switch (op) {
+    case DBG_INFO:                                      /* "63CP", version 1, MAXLEN, STATUS_IN */
+        memcpy (res, "63CP\0\1\1\0\0\0\0", 11);
+        res[11] = (uint8) (0x02 | (released ? 0x3C : 0) | (m63f09_comp_link ? 0x01 : 0));
+        dbg_respond (DBG_ST_OK, res, 12);
+        return;
+    case DBG_RD:
+        total = (len == 2) ? (uint32) ((data[0] << 8) | data[1]) : 0;
+        if (len != 2 || total > DBG_MAXLEN)
+            break;
+        goto aligned;
+    case DBG_WR:
+        total = len;
+        goto aligned;
+    case DBG_FILL:
+        if (len != 4 + width)
+            break;
+        total = dbg_be32 (data);
+        goto aligned;
+    case DBG_CRC:
+        if (len != 4)
+            break;
+        total = dbg_be32 (data);
+        for (crc = 0xFFFFFFFFu, i = 0; i < total; i++)
+            for (crc ^= dbg_get ((a + i) & PA_MASK), b = 0; b < 8; b++)
+                crc = (crc & 1) ? (crc >> 1) ^ 0xEDB88320u : crc >> 1;
+        crc = ~crc;
+        for (i = 0; i < 4; i++)
+            res[i] = (uint8) (crc >> (24 - 8 * i));
+        dbg_respond (DBG_ST_OK, res, 4);
+        return;
+    case DBG_MEMTEST:
+        total = (len == 4) ? dbg_be32 (data) : 0;
+        if (total == 0 || (total & 7) || (a & 7))
+            break;
+        dbg_memtest (a, total);
+        return;
+    case DBG_RESET:
+        if (len != 1)
+            break;
+        dbg_respond (DBG_ST_OK, NULL, 0);
+        return;
+    default:
+        dbg_respond (DBG_ST_OP, NULL, 0);
+        return;
+    }
+    dbg_respond (DBG_ST_LEN, NULL, 0);
+    return;
+aligned:
+    if ((total & (width - 1)) || (a & (width - 1))) {
+        dbg_respond (DBG_ST_LEN, NULL, 0);
+        return;
+    }
+    if (op == DBG_RD) {
+        for (i = 0; i < total; i++)
+            res[i] = dbg_get ((a + i) & PA_MASK);
+        dbg_respond (DBG_ST_OK, res, total);
+        return;
+    }
+    for (i = 0; i < total; i++)
+        dbg_put ((a + i) & PA_MASK, op == DBG_WR ? data[i] : data[4 + (i & (width - 1))]);
+    dbg_respond (DBG_ST_OK, NULL, 0);
+}
+
+void m63f09_comp_dbg_rx (uint8 byte, uint32 baud)
+{
+    double now = sim_gtime ();
+    uint32 len;
+    uint16 c;
+
+    if (!m63f09_comp_present () || baud < 1455000 || baud > 1545000 || dbg.rp < dbg.rn)
+        return;                                         /* absent, wrong rate, or answering (RTS_n high) */
+    if (dbg.n && now - dbg.last > (double) m63f09_cpu_hz / 100.0)
+        dbg.n = 0;
+    dbg.last = now;
+    if (dbg.n == 0 && byte != 0xA5)
+        return;
+    len = (dbg.n >= 4) ? (uint32) ((dbg.req[2] << 8) | dbg.req[3]) : 0;
+    if (dbg.n < sizeof (dbg.req))
+        dbg.req[dbg.n] = byte;
+    dbg.n++;
+    if (dbg.n < 4)
+        return;
+    len = (uint32) ((dbg.req[2] << 8) | dbg.req[3]);
+    if (dbg.n < 9 + len + 2)
+        return;
+    if (len <= DBG_MAXLEN) {
+        c = dbg_crc16 (dbg.req, 9 + len);
+        if (dbg.n == 9 + len + 2 && dbg.req[9 + len] == (uint8) (c >> 8) && byte == (uint8) c)
+            dbg_execute (len);
+        else
+            dbg_respond (DBG_ST_CRC, NULL, 0);
+    } else
+        dbg_respond (DBG_ST_LEN, NULL, 0);              /* a request longer than the buffer : its CRC is not checked here */
+    dbg.n = 0;
+}
+
+int m63f09_comp_dbg_pending (void)
+{
+    return dbg.rp < dbg.rn;
+}
+
+int m63f09_comp_dbg_tx (void)
+{
+    return dbg.rp < dbg.rn ? dbg.rsp[dbg.rp++] : -1;
+}
+
 static t_stat comp_reset (DEVICE *dptr)
 {
+    memset (&dbg, 0, sizeof (dbg));
     m63f09_comp_slot (7, &icap_slot);
     m63f09_comp_slot (15, &map_slot);
     comp_hw_reset ();
@@ -332,6 +595,7 @@ static REG comp_reg[] = {
     { HRDATAD (LINKCTRL, comp_ctrl, 8, "LINK_CTRL of the AMC, as seen by the companion") },
     { HRDATAD (IRQ, comp.irq, 8, "interrupt sources") },
     { DRDATAD (OORCOUNT, comp.oor_count, 32, "accesses out of the memory") },
+    { HRDATAD (ALIAS, comp_alias_on, 1, "alias of the SoC without MMU") },
     { NULL }
 };
 

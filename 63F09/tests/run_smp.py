@@ -8,8 +8,10 @@
             the value depends on the interleaving.
   regs.s    registers of the BAC from both cores (+1, +29, +30, +31, refused writes of +0, assignment mask), a core that cannot
             stop itself, core 0 stopped then restarted by core 1.
+  reroute.s the core of an active line is chosen again when the masks change, no candidate: no core.
+  is.s      MD(IS) : requests held after an interrupt until S is used, LDMD allowed again in a SWI3 handler.
   wdg.s     (tests/wdg) the watchdog resets the SoC: the RAM is kept, the BAC is reset (speed 3, config $01), ACT reads 1.
-  irq.s     routing of EIRQ23 (ACIA0, transmitter empty) by the assignment masks $FF, $02, $00, $01 : log of the cores that served.
+  irq.s     routing of EIRQ23 (ACIA0, transmitter empty) by the assignment masks $FF, $02, $01 : log of the cores that served.
 --rtl also runs the programs on the RTL emulator (variable SOC63F09, two cores) and compares the same bytes.
 """
 import os, re, subprocess, sys, tempfile
@@ -29,8 +31,10 @@ CASES = [
     ('nolock', None, {0x10: 1, 0x11: 1}, 400000000),
     ('regs', 'regs.s', dict(list(zip(range(0, 11), [0x01, 0x28, 0x03, 0x64, 0x01, 0x01, 0x06, 0x32, 0x06, 0x5A, 0x03]))
                             + list(zip(range(0x40, 0x46), [0x02, 0x29, 0x03, 0x02, 0x01, 0x01]))), 30000000),
-    ('irq', 'irq.s', dict([(0, 13), (1, 1), (2, 1), (3, 13)]
-                          + list(zip(range(0x10, 0x1D), [1, 0, 1, 0, 1, 1, 1, 1, 1, 1, 0, 0, 0]))), 30000000),
+    ('irq', 'irq.s', dict([(0, 10), (1, 1), (2, 1), (3, 10)]
+                          + list(zip(range(0x10, 0x1A), [1, 0, 1, 0, 1, 1, 1, 0, 0, 0]))), 30000000),
+    ('reroute', 'reroute.s', {0x00: 2, 0x10: 0, 0x11: 1, 0x20: 0, 0x21: 1}, 300000000),
+    ('is', 'is.s', {0: 0x31, 1: 0, 2: 1, 3: 0xAA}, 30000000),
     ('wdg', '../wdg/wdg.s', {0: 1, 1: 1, 2: 3, 3: 1, 4: 0xFF}, 60000000),
 ]
 SIZE = 0x48
@@ -84,6 +88,8 @@ for name, src, want, ticks in CASES:
     if rtl:
         ref = run_rtl(elf, ticks)
         keys = sorted(want) if name != 'nolock' else [0x10, 0x11]
+        if name == 'is':
+            keys = [0, 1, 2]        # an illegal instruction ends the RTL simulation (finish): +3 is not reached there
         same = len(ref) == SIZE and all(ref[k] == got[k] for k in keys)
         msg += ' ; RTL %s' % ('same' if same else 'DIFFERENT %s' % ref[:0x20].hex())
         if name == 'nolock' and len(ref) == SIZE:

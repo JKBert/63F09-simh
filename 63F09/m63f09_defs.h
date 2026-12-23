@@ -75,7 +75,7 @@ static inline uint8 *m63f09_fast_wr (t_uint64 pa)
 #define MD_FPU          0x20
 #define MD_FM           0x02                            /* FIRQ saves the whole state (like IRQ) */
 #define MD_ED           0x04                            /* EIRQ on edge (0: on level) */
-#define MD_IS           0x08                            /* MMU/S reset semantics (not modelled) */
+#define MD_IS           0x08                            /* an interrupt clears "S loaded" until S is used */
 #define MD_IE           0x40                            /* last TRAP: illegal instruction (IE=1, DZ=0) */
 #define MD_DZ           0x80                            /* last TRAP: division by 0 (DZ=1, IE=0), both: pagefault */
 
@@ -183,7 +183,11 @@ int m63f09_amc_window (t_addr pa);                  /* -1 : no window, 0 : byte 
    companion memory at pa, or NULL.  A block of registers registers its slot : reg is the number of the 8-byte word, hi the half
    (slot 8 only, has_hi) ; the value has the byte of lowest address in its bits 7 to 0. */
 extern int m63f09_comp_link;
+t_addr m63f09_comp_alias (t_addr pa);                  /* the alias of the SoC without MMU */
 void m63f09_comp_ctrl (uint8 link_ctrl);
+void m63f09_comp_dbg_rx (uint8 byte, uint32 baud);      /* the debug master 63F99, on the ACIA1 while LINK_CTRL bit 2 = 0 */
+int m63f09_comp_dbg_pending (void);
+int m63f09_comp_dbg_tx (void);                          /* the next byte of its response, or -1 */
 int m63f09_comp_present (void);
 uint8 *m63f09_comp_ptr (t_addr pa);
 int m63f09_comp_rd (t_addr pa, uint8 *val);

@@ -31,7 +31,7 @@
    The transmitter is double buffered as on the RTL (measured with a polling program on soc63f09): a byte written while the shifter is free
    enters it half a bit time later (TDRE low until then) ; a byte written while a character is being sent enters it when that character
    ends.  ACIA0 is the console: the bytes sent go to the SCP console, the keyboard is polled to fill the receiver.  ACIA1 goes to
-   the companion (not simulated : a character sent is lost, nothing is received) while LINK_CTRL bit 2 of the AMC is 0 (after the
+   the debug master 63F99 of the companion (m63f09_comp.c ; without the companion a character sent is lost) while LINK_CTRL bit 2 of the AMC is 0 (after the
    reset), to its outside port when it is 1 ; the outside port is not connected unless attached.  ATTACH ACIA0 port, ATTACH ACIA1
    port (the outside port) : the line goes to a telnet connection on that TCP port instead (a terminal
    connects with telnet localhost port ; SHOW ACIAn CONNECTIONS, STATISTICS) ; ACIA0 then leaves the console to SCP (the keys typed
@@ -173,6 +173,13 @@ static void tx_start (acia_t *a, int line, UNIT *uptr)
     }
     else if (line == 0)
         sim_putchar (a->txd);
+    else if (!m63f09_acia1_ext ()) {                    /* to the debug master of the companion */
+        uint32 n = ((a->ctrl & 3) == 0) ? 1 : ((a->ctrl & 3) == 1) ? 16 : 64;
+
+        m63f09_comp_dbg_rx (a->txd, M63_SYSCLK_HZ / (((uint32) a->div + 1) * n));
+        if (m63f09_comp_dbg_pending ())
+            sim_activate_abs (&acia1_units[1], 20 * bit_cycles (a));
+    }
     sim_activate_abs (uptr, 10 * bit_cycles (a));
 }
 
@@ -253,6 +260,12 @@ static t_stat acia_kbd_svc (UNIT *uptr)
                 c = (t_stat) (t & 0xFF) | SCPE_KFLAG;
         }
     }
+    if (line == 1 && !m63f09_acia1_ext () && !a->rx_full) {    /* the response of the debug master (held by RTS_n) */
+        int ch = m63f09_comp_dbg_tx ();
+
+        if (ch >= 0)
+            c = (t_stat) ch | SCPE_KFLAG;
+    }
     if (c >= SCPE_KFLAG && m63f09_sleep_event (line ? 0x08 : 0x10)) {
         sim_activate (uptr, next);                      /* SLEEP of mode 2 or 3: the ACIA has no clock, the character is lost */
         return SCPE_OK;
@@ -267,6 +280,8 @@ static t_stat acia_kbd_svc (UNIT *uptr)
         if (next < KBD_POLL_CYCLES)
             next = KBD_POLL_CYCLES;
     }
+    if (line == 1 && !m63f09_acia1_ext () && m63f09_comp_dbg_pending ())
+        next = 10 * bit_cycles (a);
     sim_activate (uptr, next);
     return SCPE_OK;
 }

@@ -135,7 +135,7 @@ if tmp is None:
     sys.exit(elf)
 res, mem, shot = [os.path.join(tmp, n) for n in ('res.bin', 'fb.bin', 'shot')]
 open(os.path.join(tmp, 's.ini'), 'w').write(
-    'set cpu extbase=F00000000\nset cpu extmem=1\nset mmu legacy\nset comp enable\nload %s\nreset\ngo\ndump %s %X-%X\n'
+    'set cpu extbase=F00000000\nset cpu extmem=1\nset comp enable\nload %s\nreset\ngo\ndump %s %X-%X\n'
     'dump %s D00000000-D%08X\nscreenshot %s\nquit\n' % (elf, res, M.RESULT, M.RESULT + 11, mem, SIZE - 1, shot))
 r = subprocess.run([M.SIM, os.path.join(tmp, 's.ini')], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=300,
                    env=dict(os.environ, SDL_VIDEODRIVER='dummy'))

@@ -93,7 +93,7 @@ if tmp is None:
 res, dump, img = (os.path.join(tmp, n) for n in ('res.bin', 'mem.bin', 'disk.img'))
 open(img, 'wb').write(IMAGE)
 open(os.path.join(tmp, 's.ini'), 'w').write(
-    'set cpu extbase=F00000000\nset cpu extmem=1\nset mmu legacy\nset comp enable\nset comp mem=1\nattach sata0 %s\nload %s\n'
+    'set cpu extbase=F00000000\nset cpu extmem=1\nset comp enable\nset comp mem=1\nattach sata0 %s\nload %s\n'
     'reset\ngo\ndump %s %X-%X\ndump %s 0-%X\nquit\n' % (img, elf, res, M.RESULT, M.RESULT + 4 * nres - 1, dump, PAGES * 0x1000 - 1))
 r = subprocess.run([M.SIM, os.path.join(tmp, 's.ini')], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=300)
 if '-v' in sys.argv:

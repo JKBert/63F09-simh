@@ -141,15 +141,26 @@ uint8 *m63f09_amc_byte_ptr_dbg (t_addr pa)
     return p;
 }
 
-static void nor_save (void)
+/* writes back the bytes changed ; the whole file only when it is not there yet or has another size */
+static void nor_save (t_uint64 off, t_uint64 len)
 {
     FILE *f;
 
     if (!nor.path[0])
         return;
-    f = fopen (nor.path, "wb");
+    f = fopen (nor.path, "r+b");
+    if (f && (fseek (f, 0, SEEK_END) || (t_uint64) ftell (f) != nor.size)) {
+        fclose (f);
+        f = NULL;
+    }
+    if (!f) {
+        f = fopen (nor.path, "wb");
+        off = 0;
+        len = nor.size;
+    }
     if (f) {
-        fwrite (nor.mem, 1, (size_t) nor.size, f);
+        if (!fseek (f, (long) off, SEEK_SET))
+            fwrite (nor.mem + off, 1, (size_t) len, f);
         fclose (f);
     }
 }
@@ -270,7 +281,7 @@ static void nor_write (t_uint64 off, uint8 v)
         nor_start (1, nor.prog_us);
         nor.programs++;
         nor.mode = M_READ;
-        nor_save ();
+        nor_save (off, 1);
         break;
     case M_E1:
         nor.mode = (v == 0xAA && a == 0xAAA) ? M_E2 : M_READ;
@@ -290,7 +301,10 @@ static void nor_write (t_uint64 off, uint8 v)
         }
         nor_start (2, nor.erase_us);
         nor.erases++;
-        nor_save ();
+        if (v == 0x30)
+            nor_save (off & ~(t_uint64) (NOR_SECTOR - 1), NOR_SECTOR);
+        else
+            nor_save (0, nor.size);
         break;
     default:
         nor.mode = M_READ;

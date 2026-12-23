@@ -44,9 +44,10 @@
    100 us by default, to be checked).  The wake-up sets the bits of WAKE_CAUSE of the sources that ended the sleep, so EIRQ14 ends the
    SYNC / CWAI of the cores (a sleep of mode 1 ended by another line: WAKE_CAUSE stays 0, that line does it).  The pins NMI_n,
    IRQ_n, FIRQ_n and EXT_EIRQ_n can be driven by SET BAC ASSERT=name / RELEASE=name (NMI, IRQ, FIRQ, EIRQn).
-   The interrupt routing is done at the activation of a line: the first started core authorised by the mask after the last core that
-   got this line (each line has its own memory, the last core is 0 after the reset) ; mask $00 or no authorised started core: the last
-   core again.  The chosen core sees the level until the line is released ; the others see it inactive.
+   The interrupt routing (63F81.vhd of 2026-12-03): an active line goes to a core that is started AND authorised by the mask, the
+   first one after the last core chosen for this line (each line has its own memory, 0 after the reset).  The choice is made again
+   when a mask or the configuration changes: a core that is no more a candidate loses the line, which goes to the next one ; without
+   any candidate it goes to no core and waits.  The chosen core sees the level until the line is released.
 
    Not modelled: the arbitration of the byte bus (the cores of the simulator are interleaved instruction by instruction, see sim_instr),
    the delay of the resynchronisation of the lines, the 1.5 us of a change of speed (the cores do not stop), the HALT and DMA_BREQ inputs,
@@ -66,6 +67,7 @@ static struct {
     uint8 speed;
     uint8 level[NLINES];                                /* level asked by the devices, by line */
     uint8 target[NLINES];                               /* core that sees the line while it is active */
+    uint8 sel[NLINES];                                  /* 1 : the line is routed to target (IRQ_SEL_V) */
     uint8 last[NLINES];                                 /* SIGNAL_LAST_INTERRUPTED_CPU */
     int   lock;                                         /* core that holds LOCK, or -1 */
 } bac;
@@ -136,28 +138,53 @@ void m63f09_bac_apply_speed (void)
     m63f09_cpu_hz = m63f09_cpu_hz_base * 3 / bac.speed;
 }
 
+static int candidate (int line, int k)
+{
+    return m63f09_bac_started (k) && ((bac.mask[reg_of_line (line)] >> k) & 1);
+}
+
+/* The core of an active line, chosen again when its core is no more a candidate */
+static void route (int line)
+{
+    int i;
+
+    if (bac.sel[line]) {
+        if (bac.level[line] && candidate (line, bac.target[line]))
+            return;
+        bac.sel[line] = 0;
+        m63f09_set_line (&m63f09_cores[bac.target[line]], line, 0);
+    }
+    if (!bac.level[line])
+        return;
+    for (i = 1; i <= m63f09_ncores; i++) {
+        int id = (bac.last[line] + i) % m63f09_ncores;
+
+        if (candidate (line, id)) {
+            bac.last[line] = bac.target[line] = (uint8) id;
+            bac.sel[line] = 1;
+            m63f09_set_line (&m63f09_cores[id], line, 1);
+            return;
+        }
+    }
+}
+
+static void route_all (void)
+{
+    int i;
+
+    for (i = 0; i < NLINES; i++)
+        route (i);
+    m63f09_sleep_check ();
+}
+
 /* A device asks for a line (1) or releases it (0) */
 void m63f09_irq (int line, int level)
 {
-    int r = reg_of_line (line), i, k;
-
     level = level != 0;
     if (bac.level[line] == level)
         return;
     bac.level[line] = (uint8) level;
-    if (level) {
-        k = bac.last[line];
-        for (i = 1; i <= m63f09_ncores; i++) {
-            int id = (bac.last[line] + i) % m63f09_ncores;
-
-            if (m63f09_bac_started (id) && ((bac.mask[r] >> id) & 1)) {
-                k = id;
-                break;
-            }
-        }
-        bac.last[line] = bac.target[line] = (uint8) k;
-    }
-    m63f09_set_line (&m63f09_cores[bac.target[line]], line, level);
+    route (line);
     if (level)
         m63f09_sleep_check ();
 }
@@ -453,9 +480,12 @@ static int bac_wr (void *ctx, uint32 off, uint8 val)
             for (k = 0; k < m63f09_ncores; k++)         /* a core that starts again: its time is the time of the writer */
                 if (!((old >> k) & 1) && ((bac.config >> k) & 1))
                     m63f09_cores[k].now = m63f09_cores[m63f09_cur].now;
+            route_all ();
         }
-    } else if (off >= 2 && off <= 28)
+    } else if (off >= 2 && off <= 28) {
         bac.mask[off - 2] = val;
+        route_all ();
+    }
     else if (off == 30 && val >= 3 && val <= 128) {
         bac.speed = val;
         m63f09_bac_apply_speed ();
@@ -476,6 +506,7 @@ static t_stat bac_reset (DEVICE *dptr)
         if (bac.level[i])                               /* the devices keep their lines: the routing starts again from core 0 */
             m63f09_set_line (&m63f09_cores[bac.target[i]], i, 0), bac.level[i] = 0;
     memset (bac.target, 0, sizeof (bac.target));
+    memset (bac.sel, 0, sizeof (bac.sel));
     bac.lock = -1;
     slp.mode = slp.status = 0;                          /* SLEEP: RESET_n is always a wake source */
     slp.mask = WK_VALID;
@@ -568,6 +599,8 @@ REG bac_reg[] = {
     { HRDATAD (CONFIG, bac.config, 8, "configuration: bit n = core n started") },
     { BRDATAD (MASKS, bac.mask, 16, 8, NLINES, "assignment masks: NMI, IRQ, FIRQ, EIRQ0..23") },
     { BRDATAD (LAST, bac.last, 10, 8, NLINES, "last core interrupted, by line (FIRQ, IRQ, EIRQ0..23, NMI)") },
+    { BRDATAD (ROUTED, bac.sel, 2, 1, NLINES, "line routed to a core, by line") },
+    { BRDATAD (TARGET, bac.target, 10, 8, NLINES, "core of the routed line, by line") },
     { DRDATAD (SPEED, bac.speed, 8, "divider N of the tick clock (cores at 300 / N MHz)") },
     { DRDATAD (LOCK, bac.lock, 8, "core that holds LOCK (-1 none)"), REG_HRO },
     { HRDATAD (SLEEPMODE, slp.mode, 8, "SLEEP_MODE") },

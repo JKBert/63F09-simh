@@ -33,10 +33,10 @@ MAXRING     EQU     MMU0+3
 TAG_STAGING EQU     MMU0+4
 FADDR       EQU     MMU0+8
 NIND        EQU     MMU0+12
-IND_RING0   EQU     MMU0+$800
-IND_RING1   EQU     MMU0+$A00
-IND_RING2   EQU     MMU0+$C00
-IND_RING3   EQU     MMU0+$E00
+IND_RING0   EQU     MMU0+$010
+IND_RING1   EQU     MMU0+$014
+IND_RING2   EQU     MMU0+$018
+IND_RING3   EQU     MMU0+$01C
 RES         EQU     $FFFC0100
 '''
 
@@ -171,7 +171,7 @@ def build(asm):
 
 def run_simh(tmp, elf):
     out = os.path.join(tmp, 'simh.bin')
-    open(os.path.join(tmp, 's.ini'), 'w').write('set cpu extbase=F00000000\nset cpu extmem=1\nset mmu legacy\nload %s\nreset\ngo\ndump %s %X-%X\n' % (elf, out, RESULT, RESULT + NRES - 1))
+    open(os.path.join(tmp, 's.ini'), 'w').write('set cpu extbase=F00000000\nset cpu extmem=1\nload %s\nreset\ngo\ndump %s %X-%X\n' % (elf, out, RESULT, RESULT + NRES - 1))
     subprocess.run([SIM, os.path.join(tmp, 's.ini')], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=120)
     return open(out, 'rb').read() if os.path.exists(out) else None
 
