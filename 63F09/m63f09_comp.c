@@ -54,6 +54,9 @@ static uint8 *comp_mem = NULL;
 static uint32 comp_mb = 256;                            /* SET COMP MEM=n ; the memory is allocated at the first use */
 static void comp_hw_reset (void);
 static uint8 comp_ctrl = 0;                             /* LINK_CTRL of the AMC */
+/* a broken pair of the link, for DBG_LINK only (the link itself keeps working) : SET COMP FAULT=A|OUT0..3|IN0..3|NONE */
+static uint32 comp_fault = 0;
+static const char *comp_fault_name[] = { "NONE", "A", "OUT0", "OUT1", "OUT2", "OUT3", "IN0", "IN1", "IN2", "IN3" };
 static uint32 comp_alias_on = 1;                        /* slot 15, register 7 : the alias of the SoC without MMU */
 static const m63f09_comp_slot_t *comp_slot[NSLOT];
 
@@ -331,6 +334,7 @@ int m63f09_comp_wr (t_addr pa, uint8 val)
 #define DBG_CRC         4
 #define DBG_MEMTEST     5
 #define DBG_RESET       6
+#define DBG_LINK        7
 #define DBG_ST_OK       0
 #define DBG_ST_CRC      1
 #define DBG_ST_OP       2
@@ -492,6 +496,21 @@ static void dbg_execute (uint32 len)
             break;
         dbg_respond (DBG_ST_OK, NULL, 0);
         return;
+    case DBG_LINK:                                      /* flags, lanes locked in the SoC, in the companion, 0 */
+        memset (res, 0, 4);
+        if (released) {
+            res[0] = 0x3B;                              /* up, RST_n, clock, trained, frame of the SoC seen */
+            res[1] = 0x0F;
+            res[2] = 0x1F;
+            if (comp_fault >= 1 && comp_fault <= 5) {   /* SoC to companion : not trained, no frame */
+                res[0] = 0x1C;
+                res[1] = 0;
+                res[2] &= (uint8) ~(1u << (comp_fault - 1));
+            } else if (comp_fault >= 6)
+                res[1] &= (uint8) ~(1u << (comp_fault - 6));
+        }
+        dbg_respond (DBG_ST_OK, res, 4);
+        return;
     default:
         dbg_respond (DBG_ST_OP, NULL, 0);
         return;
@@ -599,7 +618,27 @@ static REG comp_reg[] = {
     { NULL }
 };
 
+static t_stat comp_set_fault (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
+{
+    uint32 i;
+
+    for (i = 0; cptr && i < sizeof (comp_fault_name) / sizeof (comp_fault_name[0]); i++)
+        if (sim_strcasecmp (cptr, comp_fault_name[i]) == 0) {
+            comp_fault = i;
+            return SCPE_OK;
+        }
+    return SCPE_ARG;
+}
+
+static t_stat comp_show_fault (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
+{
+    fprintf (st, "fault=%s", comp_fault_name[comp_fault]);
+    return SCPE_OK;
+}
+
 static MTAB comp_mod[] = {
+    { MTAB_XTD | MTAB_VDV | MTAB_NMO | MTAB_VALR, 0, "FAULT", "FAULT=pair", &comp_set_fault, &comp_show_fault, NULL,
+      "broken pair of the link seen by cp link" },
     { MTAB_XTD | MTAB_VDV | MTAB_NMO | MTAB_VALR, 0, "MEM", "MEM=n", &comp_set_mem, &comp_show_mem, NULL,
       "memory of the companion, in MB" },
     { 0 }

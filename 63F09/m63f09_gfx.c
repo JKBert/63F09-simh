@@ -32,6 +32,7 @@
 
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 #include "m63f09_defs.h"
 #ifdef USE_SIM_VIDEO
 #include "sim_video.h"
@@ -41,7 +42,7 @@
 #define GFX_ID          0x63F45001u
 #define ADDR_MASK       0x3FFFFFu                       /* a beat address : 22 bits */
 #define ROW_MAX        2046                            /* pixels of a row of the engine */
-#define PCLK_MHZ        148.5
+#define PCLK_MHZ        148.4375                        /* after configuration */
 #define MAXW            4096
 #define MAXH            4096
 
@@ -63,6 +64,70 @@ static struct {
 } g;
 
 static UNIT gfx_unit;
+
+/* The pixel MMCM (registers 28 and 29) : the registers of its reconfiguration port, 100 MHz in.  They keep their content when
+   the companion is reset, as the MMCM does. */
+static struct {
+    uint16 reg[128];
+    uint16 rd;
+    int prst;
+} mmcm;
+
+/* SET GFX MONITOR=WxH[/inches] : the screen plugged in, whose EDID the HDMI transmitter gives on the TWI of the SoC */
+static uint32 mon_w = 0, mon_h = 0;
+static uint32 mon_wmm = 0, mon_hmm = 0;                 /* size of the image, 0 : not given */
+
+static void mmcm_init (void)
+{
+    memset (&mmcm, 0, sizeof (mmcm));
+    mmcm.reg[0x14] = (47 << 6) | 48;                    /* M 95 */
+    mmcm.reg[0x08] = (4 << 6) | 4;                      /* O 8 */
+    mmcm.reg[0x16] = (4 << 6) | 4;                      /* D 8 */
+}
+
+/* the divide of a counter : bit 6 of its second register, or high and low times */
+static uint32 count_of (uint16 r1, int by_one)
+{
+    return by_one ? 1 : ((r1 >> 6) & 0x3F) + (r1 & 0x3F);
+}
+
+static double pclk_mhz (void)
+{
+    uint32 m = count_of (mmcm.reg[0x14], (mmcm.reg[0x15] >> 6) & 1);
+    uint32 o = count_of (mmcm.reg[0x08], (mmcm.reg[0x09] >> 6) & 1);
+    uint32 d = count_of (mmcm.reg[0x16], (mmcm.reg[0x16] >> 12) & 1);
+
+    return m && o && d ? 100.0 * m / (d * o) : PCLK_MHZ;
+}
+
+/* the byte off of the EDID of the screen, -1 : no screen */
+int m63f09_gfx_edid (unsigned off)
+{
+    uint8 e[128];
+    unsigned i, sum = 0;
+
+    if (!mon_w || off > 127)
+        return -1;
+    memset (e, 0, sizeof (e));
+    memset (e + 1, 0xFF, 6);                            /* header 00 FF FF FF FF FF FF 00 */
+    e[18] = 1;                                          /* version 1.3 */
+    e[19] = 3;
+    e[54] = 0x02;                                       /* a detailed timing : pixel clock not zero */
+    e[55] = 0x3A;
+    e[56] = (uint8) mon_w;
+    e[58] = (uint8) ((mon_w >> 4) & 0xF0);
+    e[59] = (uint8) mon_h;
+    e[61] = (uint8) ((mon_h >> 4) & 0xF0);
+    e[21] = (uint8) ((mon_wmm + 5) / 10);              /* size of the screen, cm */
+    e[22] = (uint8) ((mon_hmm + 5) / 10);
+    e[66] = (uint8) mon_wmm;                           /* and of the image of the timing, mm */
+    e[67] = (uint8) mon_hmm;
+    e[68] = (uint8) (((mon_wmm >> 4) & 0xF0) | (mon_hmm >> 8));
+    for (i = 0; i < 127; i++)
+        sum += e[i];
+    e[127] = (uint8) (0u - sum);
+    return e[off];
+}
 
 #ifdef USE_SIM_VIDEO
 static VID_DISPLAY *win = NULL;
@@ -226,7 +291,7 @@ static double frame_us (int blank)
 {
     double htot = (double) g.tim[0] + g.tim[1] + g.tim[2] + g.tim[3];
     double vblk = (double) g.tim[5] + g.tim[6] + g.tim[7];
-    double us = htot * (blank ? vblk : (double) g.tim[4]) / PCLK_MHZ;
+    double us = htot * (blank ? vblk : (double) g.tim[4]) / pclk_mhz ();
 
     return us < 100.0 ? 100.0 : us;
 }
@@ -281,6 +346,8 @@ static uint32 gfx_rd (int reg, int hi)
     case 24: return g.e_fg;
     case 25: return g.e_bg;
     case 26: return (g.e_done << 1) | (g.e_err << 2);
+    case 28: return mmcm.prst | (!mmcm.prst << 1) | ((mmcm.prst && !(g.ctrl & CTRL_ENABLE)) << 3);
+    case 29: return mmcm.rd;
     default: return 0;
     }
 }
@@ -310,6 +377,15 @@ static void gfx_wr (int reg, int hi, uint32 val)
         break;
     case 2: g.start = val & ADDR_MASK; break;
     case 3: g.pitch = val & ADDR_MASK; break;
+    case 28:
+        mmcm.prst = val & 1;
+        break;
+    case 29:                                            /* 31 write, 22:16 address ; written only in reset, display off */
+        if (!(val & 0x80000000u))
+            mmcm.rd = mmcm.reg[(val >> 16) & 0x7F];
+        else if (mmcm.prst && !(g.ctrl & CTRL_ENABLE))
+            mmcm.reg[(val >> 16) & 0x7F] = (uint16) val;
+        break;
     case 16:
         g.e_ctrl = val & 0x7F;
         if (val & 0x100) {                              /* the engine is never busy : no error */
@@ -342,6 +418,7 @@ static void gfx_hw_reset (void)
 {
     sim_cancel (&gfx_unit);
     memset (&g, 0, sizeof (g));
+    mmcm.prst = 0;                                      /* the registers of the MMCM are kept */
     screen_close ();
 }
 
@@ -349,12 +426,65 @@ static const m63f09_comp_slot_t gfx_slot = { gfx_rd, gfx_wr, gfx_hw_reset, 0 };
 
 static t_stat gfx_reset (DEVICE *dptr)
 {
+    static int configured = 0;
+
+    if (!configured) {                                  /* the configuration of the FPGA */
+        mmcm_init ();
+        configured = 1;
+    }
     m63f09_comp_slot (1, &gfx_slot);
     gfx_hw_reset ();
     return SCPE_OK;
 }
 
 static UNIT gfx_unit = { UDATA (&gfx_svc, 0, 0) };
+
+static t_stat set_monitor (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
+{
+    unsigned w, h;
+    double d = 0, mm;
+    char c;
+    int n;
+
+    if (cptr && !MATCH_CMD (cptr, "NONE")) {
+        mon_w = mon_h = mon_wmm = mon_hmm = 0;
+        return SCPE_OK;
+    }
+    if (!cptr)
+        return SCPE_ARG;
+    n = sscanf (cptr, "%u%*1[xX]%u/%lf%c", &w, &h, &d, &c);
+    if ((n != 3 && sscanf (cptr, "%u%*1[xX]%u%c", &w, &h, &c) != 2) || w < 2 || w > 4095 || h < 1 || h > 4095)
+        return SCPE_ARG;
+    if (n == 3 && !(d >= 1 && d <= 100))
+        return SCPE_ARG;
+    mon_w = w;
+    mon_h = h;
+    mon_wmm = mon_hmm = 0;
+    if (n == 3) {                                       /* square pixels : mm of a pixel from the diagonal */
+        mm = d * 25.4 / sqrt ((double) w * w + (double) h * h);
+        mon_wmm = (uint32) (w * mm + 0.5);
+        mon_hmm = (uint32) (h * mm + 0.5);
+    }
+    return SCPE_OK;
+}
+
+static t_stat show_monitor (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
+{
+    if (mon_w) {
+        fprintf (st, "monitor=%ux%u, pixel clock %.3f MHz", mon_w, mon_h, pclk_mhz ());
+        if (mon_wmm)
+            fprintf (st, ", %u x %u mm", mon_wmm, mon_hmm);
+    }
+    else
+        fprintf (st, "monitor=none, pixel clock %.3f MHz", pclk_mhz ());
+    return SCPE_OK;
+}
+
+static MTAB gfx_mod[] = {
+    { MTAB_XTD | MTAB_VDV | MTAB_VALR, 0, "MONITOR", "MONITOR", &set_monitor, &show_monitor, NULL,
+      "screen plugged in : WxH of its preferred mode (EDID), with /inches its diagonal, or NONE" },
+    { 0 }
+};
 
 static REG gfx_reg[] = {
     { HRDATAD (CTRL, g.ctrl, 8, "CTRL") },
@@ -370,7 +500,7 @@ static const char *gfx_description (DEVICE *dptr)
 }
 
 DEVICE gfx_dev = {
-    "GFX", &gfx_unit, gfx_reg, NULL,
+    "GFX", &gfx_unit, gfx_reg, gfx_mod,
     1, 16, 36, 1, 16, 8,
     NULL, NULL, &gfx_reset, NULL, NULL, NULL,
     NULL, DEV_DEBUG, 0,

@@ -111,8 +111,35 @@ static void eep_save (void)
     fclose (f);
 }
 
+/* The EDID of the screen, at $3F as the HDMI transmitter gives it (SET GFX MONITOR) */
+#define EDID_ADDR   0x3F
+
+static struct {
+    int    phase;
+    unsigned ptr;
+} scr;
+
+static int scr_write (uint8 b)
+{
+    switch (scr.phase) {
+    case E_ADDRESS:
+        if ((b >> 1) == EDID_ADDR && m63f09_gfx_edid (0) >= 0) {
+            scr.phase = (b & 1) ? E_RDATA : E_WORD;
+            return 1;
+        }
+        scr.phase = E_IDLE;
+        return 0;
+    case E_WORD:
+        scr.ptr = b;
+        return 1;
+    default:
+        return 0;
+    }
+}
+
 static void bus_start (void)
 {
+    scr.phase = E_ADDRESS;
     if (eep.addr7 < 0)
         return;
     eep.phase = E_ADDRESS;
@@ -121,6 +148,7 @@ static void bus_start (void)
 
 static void bus_stop (void)
 {
+    scr.phase = E_IDLE;
     if (eep.addr7 < 0)
         return;
     eep.phase = E_IDLE;
@@ -133,7 +161,16 @@ static void bus_stop (void)
 }
 
 /* A byte written by the master : 1 when it is acknowledged */
+static int eep_write (uint8 b);
+
 static int bus_write (uint8 b)
+{
+    int a = eep_write (b), s = scr_write (b);
+
+    return a || s;
+}
+
+static int eep_write (uint8 b)
 {
     switch (eep.addr7 < 0 ? E_IDLE : eep.phase) {
     case E_ADDRESS:
@@ -166,6 +203,15 @@ static uint8 bus_read (int mack)
 {
     uint8 v;
 
+    if (scr.phase == E_RDATA) {
+        int e = m63f09_gfx_edid (scr.ptr);
+
+        if (mack)
+            scr.ptr++;
+        else
+            scr.phase = E_IDLE;
+        return e < 0 ? 0xFF : (uint8) e;
+    }
     if (eep.addr7 < 0 || eep.phase != E_RDATA)
         return 0xFF;
     v = eep.mem[eep.ptr];
