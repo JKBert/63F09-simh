@@ -199,7 +199,7 @@ typedef struct {
     int has_hi;
 } m63f09_comp_slot_t;
 void m63f09_comp_slot (int slot, const m63f09_comp_slot_t *ops);
-void m63f09_comp_irq (int source, int level);       /* source 0-3 SATA, 4 Ethernet, 5 PCIe, 6 graphics, 7 USB */
+void m63f09_comp_irq (int source, int level);       /* source 0-3 SATA, 4 Ethernet, 5 PCIe, 6 graphics, 7 USB, 8 parity */
 /* 63F45 (m63f09_gfx.c) : the byte of the frame memory at offset off of its window */
 uint8 *m63f09_gfx_ptr (t_addr off);
 /* 63F45 : the byte off of the EDID of the screen (SET GFX MONITOR), -1 when there is none */

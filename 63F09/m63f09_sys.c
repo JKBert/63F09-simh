@@ -39,7 +39,7 @@ extern DEVICE dma_dev;
 extern DEVICE mmu_dev;
 extern DEVICE bac_dev;
 extern DEVICE ptm0_dev, ptm1_dev;
-extern DEVICE pia_dev, amc_dev, comp_dev, gfx_dev, geth_dev, sata_dev, pcie_dev, usb_dev, spi_dev, twi_dev, ps2_dev, eth_dev, i2s_dev, gdb_dev;
+extern DEVICE pia_dev, amc_dev, comp_dev, gfx_dev, geth_dev, sata_dev, pq_dev, pcie_dev, usb_dev, spi_dev, twi_dev, ps2_dev, eth_dev, i2s_dev, gdb_dev;
 extern DEVICE wdg_dev;
 extern REG cpu_reg[];
 uint16 m63f09_dis_arch (void);
@@ -66,6 +66,7 @@ DEVICE *sim_devices[] = {
     &gfx_dev,
     &geth_dev,
     &sata_dev,
+    &pq_dev,
     &pcie_dev,
     &usb_dev,
     &spi_dev,

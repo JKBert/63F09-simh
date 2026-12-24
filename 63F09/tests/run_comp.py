@@ -23,7 +23,7 @@ def program():
     body = M.PRELUDE + M.common_maps([0])
     body += M.mapping(0, 0xFFFE1000, 0xFFFFE1, AM | W | R)      # control page of the AMC
     body += M.mapping(0, 0xFFFC1000, 0xE00078, AM | W | R)      # slot 15 of the companion
-    body += M.mapping(0, 0xFFFC2000, 0xE00048, AM | W | R)      # slot 9 (no block)
+    body += M.mapping(0, 0xFFFC2000, 0xE00070, AM | W | R)      # slot 14 (no block)
     body += M.mapping(0, 0xFFFC3000, 0x000000, AM | W | R)      # companion memory
     body += M.mapping(0, 0xFFFC4000, 0x001000, AM | W | R)      # 16 MB : out of a memory of 16 MB
     body += '\t\tLDA\t\t#$80\n\t\tSTA\t\t>RING\n'

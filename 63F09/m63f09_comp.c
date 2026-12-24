@@ -67,7 +67,7 @@ static struct {
     uint8 oor;                                          /* an access out of the memory has been made */
     t_uint64 oor_addr;
     uint32 oor_count;
-    uint8 irq;                                          /* the levels of the interrupt sources */
+    uint32 irq;                                         /* the levels of the interrupt sources */
 } comp;
 
 int m63f09_comp_present (void)
@@ -105,9 +105,9 @@ void m63f09_comp_slot (int slot, const m63f09_comp_slot_t *ops)
 void m63f09_comp_irq (int source, int level)
 {
     if (level)
-        comp.irq |= (uint8) (1 << source);
+        comp.irq |= 1u << source;
     else
-        comp.irq &= (uint8) ~(1 << source);
+        comp.irq &= ~(1u << source);
     m63f09_irq (M63_LINE_IRQ, comp.irq != 0);
 }
 
