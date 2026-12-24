@@ -41,7 +41,8 @@
    unlock addresses AAA and 555 (x8, the low 12 bits).  During an operation (NORPROG, 60 us, and NORERASE, 1000 us, by default : the
    real ones are far too long to simulate) a read gives the status DQ7 = complement of bit 7 of the data programmed (0 during an
    erase), DQ6 toggling at each read, DQ3 = 1 during an erase ; writes are ignored.  NORFILE : read at once (erased : $FF), written
-   back after each program or erase.  The time is the time of the system (the flash is outside the SoC).
+   back after each program or erase.  NORCHIPS=2 (the board) : SIZE is two chips, one after the other, each with its own commands,
+   CFI and operations ; 1 by default.  The time is the time of the system (the flash is outside the SoC).
    Not modelled: the wait ATT and the cycles of the bus (timing), B8.
 */
 
@@ -76,15 +77,20 @@ static struct {
     t_addr base;
     t_uint64 size;
     uint8 *mem;
-    int mode;
-    int busy_kind;                                      /* 0 none, 1 program, 2 erase */
-    double busy_until;                                  /* sim_gtime */
-    uint8 busy_data;
-    int toggle;
+    uint32 chips;                                       /* 1 or 2 chips of size / chips bytes, one after the other */
+    struct norchip {                                    /* each one has its own commands and operations */
+        int mode;
+        int busy_kind;                                  /* 0 none, 1 program, 2 erase */
+        double busy_until;                              /* sim_gtime */
+        uint8 busy_data;
+        int toggle;
+    } chip[2];
     uint32 prog_us, erase_us;
     char path[CBUFSIZE];
     uint32 programs, erases, bad_cmds;
-} nor = { 0, 0, NULL, M_READ, 0, 0, 0, 0, 60, 1000 };
+} nor = { 0, 0, NULL, 1, { { M_READ, 0, 0, 0, 0 }, { M_READ, 0, 0, 0, 0 } }, 60, 1000 };
+
+#define NOR_CHIP    (nor.size / nor.chips)
 
 int m63f09_amc_any = 0;                                 /* a window is enabled : the external accesses are decoded */
 
@@ -179,7 +185,7 @@ static int log2u (t_uint64 v)
 /* CFI query, x8 : the byte address is twice the word address of the table, the odd bytes read 0 */
 static uint8 nor_cfi (t_uint64 off)
 {
-    t_uint64 w = off >> 1, nsect = nor.size / NOR_SECTOR;
+    t_uint64 w = off >> 1, nsect = NOR_CHIP / NOR_SECTOR;
 
     if (off & 1)
         return 0;
@@ -192,7 +198,7 @@ static uint8 nor_cfi (t_uint64 off)
     case 0x21: return 9;                                /* typical sector erase : 2^9 ms */
     case 0x23: return 3;
     case 0x25: return 3;
-    case 0x27: return (uint8) log2u (nor.size);
+    case 0x27: return (uint8) log2u (NOR_CHIP);
     case 0x28: return 0x02;                             /* x8 / x16 */
     case 0x2C: return 1;                                /* one region of erase blocks */
     case 0x2D: return (uint8) ((nsect - 1) & 0xFF);
@@ -203,24 +209,25 @@ static uint8 nor_cfi (t_uint64 off)
     }
 }
 
-static int nor_busy (void)
+static int nor_busy (struct norchip *c)
 {
-    if (nor.busy_kind && sim_gtime () >= nor.busy_until)
-        nor.busy_kind = 0;
-    return nor.busy_kind != 0;
+    if (c->busy_kind && sim_gtime () >= c->busy_until)
+        c->busy_kind = 0;
+    return c->busy_kind != 0;
 }
 
 static uint8 nor_read (t_uint64 off)
 {
+    struct norchip *c = &nor.chip[off / NOR_CHIP];
     uint8 s;
 
-    if (nor_busy ()) {
-        s = (uint8) (nor.toggle ? 0x40 : 0x00);
-        s |= nor.busy_kind == 1 ? (uint8) (~nor.busy_data & 0x80) : 0x08;
-        nor.toggle ^= 1;                                /* DQ6 toggles at the end of each read cycle */
+    if (nor_busy (c)) {
+        s = (uint8) (c->toggle ? 0x40 : 0x00);
+        s |= c->busy_kind == 1 ? (uint8) (~c->busy_data & 0x80) : 0x08;
+        c->toggle ^= 1;                                 /* DQ6 toggles at the end of each read cycle */
         return s;
     }
-    switch (nor.mode) {
+    switch (c->mode) {
     case M_AUTO:
         return (off & 0xFF) == 0 ? 0x01 : ((off & 0xFF) == 2 ? 0x7E : 0x00);
     case M_CFI:
@@ -230,84 +237,85 @@ static uint8 nor_read (t_uint64 off)
     }
 }
 
-static void nor_start (int kind, uint32 us)
+static void nor_start (struct norchip *c, int kind, uint32 us)
 {
-    nor.busy_kind = kind;
-    nor.busy_until = sim_gtime () + (double) us * (double) m63f09_cpu_hz / 1.0e6;
-    nor.toggle = 0;
+    c->busy_kind = kind;
+    c->busy_until = sim_gtime () + (double) us * (double) m63f09_cpu_hz / 1.0e6;
+    c->toggle = 0;
 }
 
 static void nor_write (t_uint64 off, uint8 v)
 {
-    t_uint64 a = off & 0xFFF;
+    t_uint64 a = off & 0xFFF, first = off - off % NOR_CHIP;
+    struct norchip *c = &nor.chip[off / NOR_CHIP];
 
-    if (nor_busy ())
+    if (nor_busy (c))
         return;
-    if (v == 0xF0 && nor.mode != M_PROG) {              /* reset, except as the data of a program */
-        nor.mode = M_READ;
+    if (v == 0xF0 && c->mode != M_PROG) {              /* reset, except as the data of a program */
+        c->mode = M_READ;
         return;
     }
-    switch (nor.mode) {
+    switch (c->mode) {
     case M_READ:
     case M_AUTO:
         if (v == 0x98 && (off & 0xFF) == 0xAA)
-            nor.mode = M_CFI;
-        else if (nor.mode == M_READ && v == 0xAA && a == 0xAAA)
-            nor.mode = M_U1;
+            c->mode = M_CFI;
+        else if (c->mode == M_READ && v == 0xAA && a == 0xAAA)
+            c->mode = M_U1;
         else
             nor.bad_cmds++;
         break;
     case M_CFI:
         break;
     case M_U1:
-        nor.mode = (v == 0x55 && a == 0x555) ? M_U2 : M_READ;
+        c->mode = (v == 0x55 && a == 0x555) ? M_U2 : M_READ;
         break;
     case M_U2:
-        nor.mode = M_READ;
+        c->mode = M_READ;
         if (a != 0xAAA)
             nor.bad_cmds++;
         else if (v == 0xA0)
-            nor.mode = M_PROG;
+            c->mode = M_PROG;
         else if (v == 0x80)
-            nor.mode = M_E1;
+            c->mode = M_E1;
         else if (v == 0x90)
-            nor.mode = M_AUTO;
+            c->mode = M_AUTO;
         else
             nor.bad_cmds++;
         break;
     case M_PROG:
         nor.mem[off] &= v;
-        nor.busy_data = v;
-        nor_start (1, nor.prog_us);
+        c->busy_data = v;
+        nor_start (c, 1, nor.prog_us);
         nor.programs++;
-        nor.mode = M_READ;
+        c->mode = M_READ;
         nor_save (off, 1);
         break;
     case M_E1:
-        nor.mode = (v == 0xAA && a == 0xAAA) ? M_E2 : M_READ;
+        c->mode = (v == 0xAA && a == 0xAAA) ? M_E2 : M_READ;
         break;
     case M_E2:
-        nor.mode = (v == 0x55 && a == 0x555) ? M_E3 : M_READ;
+        c->mode = (v == 0x55 && a == 0x555) ? M_E3 : M_READ;
         break;
     case M_E3:
-        nor.mode = M_READ;
+        c->mode = M_READ;
         if (v == 0x30)
             memset (nor.mem + (off & ~(t_uint64) (NOR_SECTOR - 1)), 0xFF, NOR_SECTOR);
         else if (v == 0x10 && a == 0xAAA)
-            memset (nor.mem, 0xFF, (size_t) nor.size);
+            memset (nor.mem + first, 0xFF, (size_t) NOR_CHIP);
         else {
             nor.bad_cmds++;
             break;
         }
-        nor_start (2, nor.erase_us);
+        nor_start (c, 2, nor.erase_us);
         nor.erases++;
         if (v == 0x30)
             nor_save (off & ~(t_uint64) (NOR_SECTOR - 1), NOR_SECTOR);
         else
-            nor_save (0, nor.size);
+            nor_save (first, NOR_CHIP);
         break;
     default:
-        nor.mode = M_READ;
+        c->mode = M_READ;
         break;
     }
 }
@@ -466,7 +474,7 @@ static t_stat nor_load (void)
     return SCPE_OK;
 }
 
-/* SET AMC NOR=BASE:SIZE (val 0), NONOR (1), NORFILE=path (2), NORPROG=us (3), NORERASE=us (4) */
+/* SET AMC NOR=BASE:SIZE (val 0), NONOR (1), NORFILE=path (2), NORPROG=us (3), NORERASE=us (4), NORCHIPS=1|2 (5) */
 static t_stat amc_set_nor (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
 {
     char gbuf[CBUFSIZE], *colon;
@@ -493,12 +501,20 @@ static t_stat amc_set_nor (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
             return SCPE_MEM;
         nor.base = (t_addr) base;
         nor.size = size;
-        nor.mode = M_READ;
-        nor.busy_kind = 0;
+        memset (nor.chip, 0, sizeof (nor.chip));       /* M_READ, idle */
         return nor_load ();
     case 1:
         free (nor.mem);
         nor.mem = NULL;
+        return SCPE_OK;
+    case 5:                                             /* NORCHIPS */
+        if (!cptr)
+            return SCPE_ARG;
+        v = get_uint (cptr, 10, 2, &r);
+        if (r != SCPE_OK || v == 0)
+            return SCPE_ARG;
+        nor.chips = (uint32) v;
+        memset (nor.chip, 0, sizeof (nor.chip));
         return SCPE_OK;
     case 2:
         if (!cptr || !*cptr)
@@ -568,6 +584,7 @@ MTAB amc_mod[] = {
       "NORFILE=path : the content of the NOR, read now and written back after each program or erase" },
     { MTAB_XTD | MTAB_VDV | MTAB_NMO, 3, NULL, "NORPROG", &amc_set_nor, NULL, NULL, "NORPROG=us : time of a byte program (60)" },
     { MTAB_XTD | MTAB_VDV | MTAB_NMO, 4, NULL, "NORERASE", &amc_set_nor, NULL, NULL, "NORERASE=us : time of an erase (1000)" },
+    { MTAB_XTD | MTAB_VDV | MTAB_NMO, 5, NULL, "NORCHIPS", &amc_set_nor, NULL, NULL, "NORCHIPS=1|2 : chips in the window (1)" },
     { 0 }
 };
 
