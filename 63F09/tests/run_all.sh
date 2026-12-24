@@ -16,7 +16,7 @@ one()
     printf '%s\n' "$out" | grep -E 'FAIL|differ|wrong|Error|Traceback' | grep -v -E ' 0 differ| 0 wrong|0 of [0-9]+ values wrong' | head -8 | sed 's/^/           /'
   fi
 }
-for t in run_isa run_wide run_misc run_exc run_exc16 run_irq run_acia run_dma run_mmu run_mmu_exp run_smp run_ptm run_ctxeng run_sleep run_pia run_amc run_nor run_spi run_twi run_ps2 run_eth run_i2s run_comp run_comp_gfx run_comp_eth run_comp_sata run_comp_input run_comp_pcie run_comp_usb run_comp_dbg run_interleave run_gdb run_telnet; do
+for t in run_isa run_wide run_misc run_exc run_exc16 run_irq run_acia run_dma run_mmu run_mmu_exp run_smp run_ptm run_ctxeng run_sleep run_pia run_amc run_nor run_spi run_twi run_ps2 run_eth run_i2s run_comp run_comp_gfx run_comp_eth run_comp_sata run_comp_atapi run_comp_input run_comp_pcie run_comp_usb run_comp_dbg run_interleave run_gdb run_telnet; do
   printf '%-10s ' $t; one python3 $t.py
 done
 printf '%-10s ' run_shn; one python3 run_shn.py
