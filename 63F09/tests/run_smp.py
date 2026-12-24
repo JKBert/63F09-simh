@@ -58,7 +58,8 @@ def build(tmp, name, src):
 def run_sim(tmp, elf):
     out = os.path.join(tmp, 'sim.bin')
     ini = os.path.join(tmp, 's.ini')
-    open(ini, 'w').write('load %s\nboot cpu\ngo\ndump %s %x-%x\nquit\n' % (elf, out, RES, RES + SIZE - 1))
+    # the RTL emulator is built with a shared FPU by default
+    open(ini, 'w').write('set bac fpu=shared\nload %s\nboot cpu\ngo\ndump %s %x-%x\nquit\n' % (elf, out, RES, RES + SIZE - 1))
     r = subprocess.run([SIM, ini], capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
     if verbose:
         print(r.stdout)

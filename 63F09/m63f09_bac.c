@@ -24,7 +24,7 @@
              the writer never changes its own bit ; the bits of the cores that do not exist read 0.
      +1      read: the mask of the core that reads (its own bit only).
      +2      NMI, +3 IRQ, +4 FIRQ, +5+n EIRQn: assignment masks (reset $FF, all 8 bits kept as written).
-     +29     read: number of cores (7-4), shared FPU (3), number of the core that reads (2-0).
+     +29     read: number of cores (7-4), shared FPU (3), number of the core that reads (2-0) ; 0 with one core.
      +30     divider N of the tick clock, 3..128 (other values ignored), reset 3: the cores run at 300 / N MHz.
      +31     read: (300 + N / 2) / N, the frequency of the cores in MHz.
    SLEEP (draft ~/cvs/gcc/work_63f09/sleep_20261126/SLEEP.md, addresses PROVISIONAL, the decoding of the BAC widened to 64 bytes, A(5:0)):
@@ -441,6 +441,27 @@ static void sleep_wr (uint32 off, uint8 val)
     }
 }
 
+/* FPU_BY_CORE of SoC.vhd : one FPU per core (the SoC as built) or one shared FPU (default of the RTL emulator).  Only the
+   information register tells the software : the FPU itself is modelled the same way in both cases. */
+static int32 bac_shared_fpu = 0;
+
+static t_stat bac_show_fpu (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
+{
+    fprintf (st, "FPU=%s\n", bac_shared_fpu ? "SHARED" : "DEDICATED");
+    return SCPE_OK;
+}
+
+static t_stat bac_set_fpu (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
+{
+    if (cptr && !strcmp (cptr, "SHARED"))
+        bac_shared_fpu = 1;
+    else if (cptr && !strcmp (cptr, "DEDICATED"))
+        bac_shared_fpu = 0;
+    else
+        return SCPE_ARG;
+    return SCPE_OK;
+}
+
 static int bac_rd (void *ctx, uint32 off, uint8 *val)
 {
     off &= 0x3F;
@@ -455,7 +476,8 @@ static int bac_rd (void *ctx, uint32 off, uint8 *val)
     else if (off >= 2 && off <= 28)
         *val = bac.mask[off - 2];
     else if (off == 29)
-        *val = (uint8) ((m63f09_ncores << 4) | 0x08 | m63f09_cur);
+        /* as 63F81.vhd : the register exists only in a SoC of several cores */
+        *val = (m63f09_ncores == 1) ? 0 : (uint8) ((m63f09_ncores << 4) | (bac_shared_fpu ? 0x08 : 0) | m63f09_cur);
     else if (off == 30)
         *val = bac.speed;
     else
@@ -592,6 +614,8 @@ MTAB bac_mod[] = {
     { MTAB_XTD | MTAB_VDV | MTAB_NMO, 0, NULL, "RELEASE", &bac_set_pin, NULL, NULL, "RELEASE=NMI|IRQ|FIRQ|EIRQn: release a line" },
     { MTAB_XTD | MTAB_VDV | MTAB_NMO, 0, "SLEEP", "RELOCK", &bac_set_relock, &bac_show_sleep, NULL,
       "RELOCK=us: relock time of the generator after a sleep of mode 3" },
+    { MTAB_XTD | MTAB_VDV | MTAB_NMO, 0, "FPU", "FPU", &bac_set_fpu, &bac_show_fpu, NULL,
+      "FPU=DEDICATED|SHARED: one FPU per core (default) or one for all" },
     { 0 }
 };
 
