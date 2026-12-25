@@ -140,7 +140,7 @@ static void port_update (int n)
 
     if (con != (*p & 1)) {
         /* low speed, or high speed for the disk */
-        *p = (*p & ~0x603u) | con | (con ? (d == D_DISK ? 0x400 : 0x200) : 0) | 0x10000;
+        *p = (*p & ~0x607u) | con | (con ? (d == D_DISK ? 0x400 : 0x200) : 0) | 0x10000;
         if (d >= 0)
             dev_bus_reset (d);
     }
@@ -221,8 +221,17 @@ static int control (int i)
         p = &u.pstat[port - 1];
         if (req == 3 && val == 8)                                   /* PORT_POWER */
             *p |= 0x100;
+        else if (req == 3 && val == 2) {                            /* PORT_SUSPEND : the device hears nothing */
+            if (*p & 2)
+                *p |= 4;
+        }
+        else if (req == 1 && val == 2) {                            /* resume : done at once, C_PORT_SUSPEND */
+            if (*p & 4)
+                *p = (*p & ~4u) | 0x40000;
+        }
         else if (req == 3 && val == 4) {                            /* PORT_RESET : done at once */
             if (*p & 1) {
+                *p &= ~4u;
                 *p |= 0x100002;
                 if (port <= 3)
                     dev_bus_reset (D_KBD + port - 1);
@@ -589,9 +598,9 @@ static int usb_find (uint32 addr, int high, uint32 hubaddr, uint32 port)
     if (high) {
         if (dv[D_HUB].addr == addr)
             return D_HUB;
-        return dv[D_HUB].config && (u.pstat[2] & 2) && dv[D_DISK].addr == addr ? D_DISK : -1;
+        return dv[D_HUB].config && (u.pstat[2] & 6) == 2 && dv[D_DISK].addr == addr ? D_DISK : -1;
     }
-    if (port >= 1 && port <= 2 && hubaddr == dv[D_HUB].addr && dv[D_HUB].config && (u.pstat[port - 1] & 2) &&
+    if (port >= 1 && port <= 2 && hubaddr == dv[D_HUB].addr && dv[D_HUB].config && (u.pstat[port - 1] & 6) == 2 &&
         dv[D_KBD + port - 1].addr == addr)
         return D_KBD + (int) port - 1;
     return -1;
