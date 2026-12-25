@@ -1083,6 +1083,42 @@ void vid_refresh (void)
 vid_refresh_window (&vid_first);
 }
 
+static t_bool vid_keyboard_positional = FALSE;
+
+void vid_set_keyboard_positional (t_bool on)
+{
+vid_keyboard_positional = on;
+}
+
+/* The keys of the main block by their place ; SIM_KEY_UNKNOWN : the others, which the layout of the host does not move */
+static int vid_map_scancode (int sc)
+{
+static const int digits[] = { SIM_KEY_1, SIM_KEY_2, SIM_KEY_3, SIM_KEY_4, SIM_KEY_5,
+                              SIM_KEY_6, SIM_KEY_7, SIM_KEY_8, SIM_KEY_9, SIM_KEY_0 };
+
+if (sc >= SDL_SCANCODE_A && sc <= SDL_SCANCODE_Z)
+    return SIM_KEY_A + (sc - SDL_SCANCODE_A);
+if (sc >= SDL_SCANCODE_1 && sc <= SDL_SCANCODE_0)
+    return digits[sc - SDL_SCANCODE_1];
+switch (sc) {
+    case SDL_SCANCODE_GRAVE:          return SIM_KEY_BACKQUOTE;
+    case SDL_SCANCODE_MINUS:          return SIM_KEY_MINUS;
+    case SDL_SCANCODE_EQUALS:         return SIM_KEY_EQUALS;
+    case SDL_SCANCODE_LEFTBRACKET:    return SIM_KEY_LEFT_BRACKET;
+    case SDL_SCANCODE_RIGHTBRACKET:   return SIM_KEY_RIGHT_BRACKET;
+    case SDL_SCANCODE_BACKSLASH:
+    case SDL_SCANCODE_NONUSHASH:      return SIM_KEY_BACKSLASH;
+    case SDL_SCANCODE_NONUSBACKSLASH: return SIM_KEY_LEFT_BACKSLASH;
+    case SDL_SCANCODE_SEMICOLON:      return SIM_KEY_SEMICOLON;
+    case SDL_SCANCODE_APOSTROPHE:     return SIM_KEY_SINGLE_QUOTE;
+    case SDL_SCANCODE_COMMA:          return SIM_KEY_COMMA;
+    case SDL_SCANCODE_PERIOD:         return SIM_KEY_PERIOD;
+    case SDL_SCANCODE_SLASH:          return SIM_KEY_SLASH;
+    case SDL_SCANCODE_RALT:           return SIM_KEY_ALT_R;     /* AltGr, whatever the host calls it */
+    default:                          return SIM_KEY_UNKNOWN;
+    }
+}
+
 int vid_map_key (int key)
 {
 switch (key) {
@@ -1489,7 +1525,9 @@ if (!sim_is_running)
     return;
 if (SDL_SemWait (vid_key_events.sem) == 0) {
     if (vid_key_events.count < MAX_EVENTS) {
-        ev.key = vid_map_key (event->keysym.sym);
+        ev.key = vid_keyboard_positional ? vid_map_scancode (event->keysym.scancode) : SIM_KEY_UNKNOWN;
+        if (ev.key == SIM_KEY_UNKNOWN)
+            ev.key = vid_map_key (event->keysym.sym);
         ev.dev = vptr->vid_dev;
         ev.vptr = vptr;
         sim_debug (SIM_VID_DBG_KEY, vptr->vid_dev, "Keyboard Event: State: %s, Keysym(scancode,sym): (%d,%d) - %s\n", (event->state == SDL_PRESSED) ? "PRESSED" : "RELEASED", event->keysym.scancode, event->keysym.sym, vid_key_name(ev.key));
@@ -2864,6 +2902,10 @@ SDL_Delay (vid_beep_duration + 100);/* Wait for sound to finish */
 }
 
 #else /* !(defined(USE_SIM_VIDEO) && defined(HAVE_LIBSDL)) */
+
+void vid_set_keyboard_positional (t_bool on)
+{
+}
 /* Non-implemented versions */
 
 t_stat vid_open (DEVICE *dptr, const char *title, uint32 width, uint32 height, int flags)

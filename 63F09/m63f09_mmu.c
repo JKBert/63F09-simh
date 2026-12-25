@@ -124,6 +124,14 @@ int m63f09_mmu_active (const m63f09_core_t *c)
     return m->ring != 0 || m->cur != 0 || m->sw > m->cyc;
 }
 
+/* USER of the VHDL (63F29.vhd) for the instruction that begins: MMU enabled and CURRENT_RING not 0 */
+int m63f09_mmu_user (const m63f09_core_t *c)
+{
+    const mmu_t *m = M (c);
+
+    return (m->ring & 0x80) && (m->sw <= m->cyc + 1 ? (m->ring & 3) : m->cur) != 0;
+}
+
 int m63f09_mmu_fuse_active (const m63f09_core_t *c)
 {
     const mmu_t *m = M (c);

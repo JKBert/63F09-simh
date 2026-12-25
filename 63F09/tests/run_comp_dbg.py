@@ -84,7 +84,7 @@ def run(setup, n):
 
 
 bad = checks = 0
-for (name, ctrl, div, req, want), got in zip(CASES, run('set comp enable\n', len(CASES))):
+for (name, ctrl, div, req, want), got in zip(CASES, run('set comp enable\nset comp noiommu\n', len(CASES))):
     checks += 1
     ok = got == want or (want == '-' and got == '-')
     bad += 0 if ok else 1

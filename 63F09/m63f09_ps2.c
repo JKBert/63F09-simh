@@ -341,7 +341,7 @@ void m63f09_ps2_key (int ch)
 /* The keyboard and the mouse of the host, in the window of a graphics device --------------------------------------- */
 
 /* A key of the window (SIM_KEY_*) goes down (or repeats) or up : its scan code of set 2, with $E0 for an extended key */
-void m63f09_ps2_window_key (uint32 key, int up)
+t_bool m63f09_ps2_window_key (uint32 key, int up)
 {
     static const uint16 code[] = {                      /* in the order of sim_video.h ; $1xx : extended */
         0x05, 0x06, 0x04, 0x0C, 0x03, 0x0B, 0x83, 0x0A, 0x01, 0x09, 0x78, 0x07,                     /* F1 .. F12 */
@@ -358,15 +358,17 @@ void m63f09_ps2_window_key (uint32 key, int up)
         0x79, 0x7B, 0x69, 0x72, 0x7A, 0x6B, 0x74, 0x6C, 0x75, 0x7D, 0x70, 0x71, 0x73, 0x15A, 0x7C, 0x14A };  /* keypad */
     uint16 sc;
 
-    if (!ps2[0].present || !ps2[0].enabled || key >= sizeof (code) / sizeof (code[0]))
-        return;
+    if (!ps2[0].present || !ps2[0].enabled)
+        return FALSE;
+    if (key >= sizeof (code) / sizeof (code[0]))
+        return TRUE;
     if (key == SIM_KEY_PAUSE) {                         /* one sequence at the press, nothing at the release */
         static const uint8 seq[] = { 0xE1, 0x14, 0x77, 0xE1, 0xF0, 0x14, 0xF0, 0x77 };
         int i;
 
         for (i = 0; !up && i < 8; i++)
             dev_put (0, seq[i]);
-        return;
+        return TRUE;
     }
     sc = code[key];
     if (sc & 0x100)
@@ -374,11 +376,12 @@ void m63f09_ps2_window_key (uint32 key, int up)
     if (up)
         dev_put (0, 0xF0);
     dev_put (0, (uint8) sc);
+    return TRUE;
 }
 
 /* A movement of the mouse of the window (dx to the right, dy downwards, buttons : 0 left, 1 right, 2 middle) ; also called with
    0, 0 to send what remains.  The movements add up while the mouse has bytes to send, a button is sent at once. */
-void m63f09_ps2_window_mouse (int dx, int dy, int buttons)
+t_bool m63f09_ps2_window_mouse (int dx, int dy, int buttons)
 {
     static int ax = 0, ay = 0, sent = 0;
     ch_t *c = &ps2[1];
@@ -386,12 +389,12 @@ void m63f09_ps2_window_mouse (int dx, int dy, int buttons)
 
     if (!c->present || !c->enabled) {
         ax = ay = sent = 0;
-        return;
+        return FALSE;
     }
     ax += dx;
     ay -= dy;                                           /* PS/2 : upwards is positive */
     if ((c->dqn && buttons == sent) || c->dqn > DQ_N - 3 || (!ax && !ay && buttons == sent))
-        return;
+        return TRUE;
     x = ax > 255 ? 255 : ax < -256 ? -256 : ax;
     y = ay > 255 ? 255 : ay < -256 ? -256 : ay;
     ax -= x;
@@ -400,6 +403,7 @@ void m63f09_ps2_window_mouse (int dx, int dy, int buttons)
     dev_put (1, (uint8) (0x08 | (buttons & 7) | (x < 0 ? 0x10 : 0) | (y < 0 ? 0x20 : 0)));
     dev_put (1, (uint8) x);
     dev_put (1, (uint8) y);
+    return TRUE;
 }
 
 /* SCP ----------------------------------------------------------------------------------------------------------- */

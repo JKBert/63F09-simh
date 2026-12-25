@@ -198,6 +198,9 @@ t_stat vid_register_gamepad_motion_callback (VID_GAMEPAD_CALLBACK);
 t_stat vid_register_gamepad_button_callback (VID_GAMEPAD_CALLBACK);
 t_stat vid_close (void);
 t_stat vid_poll_kb (SIM_KEY_EVENT *ev);
+/* TRUE : SIM_KEY_* tells the place of the key (as on a US keyboard), not what the layout of the host writes with it.
+   For a simulator whose guest has its own keyboard layouts. */
+void vid_set_keyboard_positional (t_bool on);
 t_stat vid_poll_mouse (SIM_MOUSE_EVENT *ev);
 uint32 vid_map_rgb (uint8 r, uint8 g, uint8 b);
 void vid_draw (int32 x, int32 y, int32 w, int32 h, uint32 *buf);

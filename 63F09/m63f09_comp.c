@@ -111,6 +111,12 @@ void m63f09_comp_irq (int source, int level)
     m63f09_irq (M63_LINE_IRQ, comp.irq != 0);
 }
 
+/* the level of the IOMMU : bit 9 of the sources */
+static void comp_irq_iommu (int level)
+{
+    m63f09_comp_irq (9, level);
+}
+
 /* Slot 15 : the map */
 static uint32 map_rd (int reg, int hi)
 {
@@ -231,33 +237,133 @@ static uint8 *dma_ptr (t_uint64 a)
     return comp_mem ? comp_mem + a : NULL;
 }
 
-void m63f09_comp_dma_rd (t_uint64 a, uint8 *buf, uint32 n)
+/* Slot 10 : the IOMMU 63F68 (SPEC_IOMMU.md), SET COMP IOMMU ; without it the slot reads as ones and nothing is filtered (the
+   companion before the IOMMU).  Clients 1 to 8 (SATA ports, parity, PCIe, Ethernet, USB), 4 windows of pages of 4 KB each, closed
+   after a reset.  A refused write does nothing, a refused read gives zeros. */
+#define IOM_ID          0x63F68001u
+#define IOM_NW          4
+
+static struct {
+    uint32 first[M63F09_IOM_CLIENTS][IOM_NW], last[M63F09_IOM_CLIENTS][IOM_NW];
+    uint32 flag, info, count;
+} iom;
+
+static uint32 comp_iommu = 1;
+
+static void iom_reset (void)
+{
+    memset (&iom, 0, sizeof (iom));
+}
+
+static uint32 iom_rd (int reg, int hi)
+{
+    if (!comp_iommu)
+        return 0xFFFFFFFF;
+    if (reg >= 32) {
+        int c = (reg - 32) / IOM_NW, w = (reg - 32) % IOM_NW;
+
+        return hi ? iom.last[c][w] : iom.first[c][w];
+    }
+    if (hi)
+        return 0;
+    switch (reg) {
+    case 0: return IOM_ID;
+    case 1: return (IOM_NW << 8) | M63F09_IOM_CLIENTS;
+    case 2: return iom.flag;
+    case 3: return iom.info;
+    case 4: return iom.count;
+    case 5: return 0xFF;                                /* the closes are applied at once */
+    default: return 0;
+    }
+}
+
+static void iom_wr (int reg, int hi, uint32 val)
+{
+    if (!comp_iommu)
+        return;
+    if (reg >= 32) {
+        int c = (reg - 32) / IOM_NW, w = (reg - 32) % IOM_NW;
+        int open = (iom.last[c][w] >> 31) & 1;
+
+        if (!hi) {
+            if (!open)
+                iom.first[c][w] = val & 0xFFFFFF;
+        }
+        else if (!(val >> 31))
+            iom.last[c][w] &= 0x7FFFFFFF;
+        else if (!open)
+            iom.last[c][w] = val & 0xE0FFFFFF;
+    }
+    else if (reg == 2 && !hi && (val & 1)) {
+        iom.flag = 0;
+        iom.count = 0;
+    }
+    comp_irq_iommu (iom.flag);
+}
+
+static const m63f09_comp_slot_t iom_slot = { iom_rd, iom_wr, iom_reset, 1 };
+
+/* may the client read (wr 0) or write the page of the address */
+static int iom_allowed (int client, t_uint64 a, int wr)
+{
+    uint32 page = (uint32) (a >> 12), right = wr ? (1u << 30) : (1u << 29);
+    int w;
+
+    if (!comp_iommu || client == 0)
+        return 1;
+    for (w = 0; w < IOM_NW; w++) {
+        uint32 last = iom.last[client - 1][w];
+
+        if ((last >> 31) && (last & right) && page >= iom.first[client - 1][w] && page <= (last & 0xFFFFFF))
+            return 1;
+    }
+    if (!iom.flag) {
+        iom.flag = 1;
+        iom.info = ((uint32) wr << 31) | ((uint32) client << 24) | (page & 0xFFFFFF);
+        comp_irq_iommu (1);
+    }
+    if (iom.count != 0xFFFFFFFF && (a & 63) == 0)       /* about one per line */
+        iom.count++;
+    return 0;
+}
+
+void m63f09_comp_dma_rd (int client, t_uint64 a, uint8 *buf, uint32 n)
 {
     uint32 i;
 
     for (i = 0; i < n; i++) {
-        uint8 *p = dma_ptr ((a + i) & PA_MASK);
+        t_uint64 at = (a + i) & PA_MASK;
+        uint8 *p;
 
+        if (!iom_allowed (client, at, 0)) {
+            buf[i] = 0;
+            continue;
+        }
+        p = dma_ptr (at);
         if (p)
             buf[i] = *p;
         else {
             buf[i] = 0xFF;
-            comp_oor ((a + i) & PA_MASK);
+            comp_oor (at);
         }
     }
 }
 
-void m63f09_comp_dma_wr (t_uint64 a, const uint8 *buf, uint32 n)
+void m63f09_comp_dma_wr (int client, t_uint64 a, const uint8 *buf, uint32 n)
 {
     uint32 i;
 
     for (i = 0; i < n; i++) {
-        uint8 *p = dma_ptr ((a + i) & PA_MASK);
+        t_uint64 at = (a + i) & PA_MASK;
+        uint8 *p;
 
+        if (!iom_allowed (client, at, 1))
+            continue;
+        p = dma_ptr (at);
         if (p)
             *p = buf[i];
         else
-            comp_oor ((a + i) & PA_MASK);
+            comp_oor (at);
     }
 }
 
@@ -581,6 +687,7 @@ static t_stat comp_reset (DEVICE *dptr)
     memset (&dbg, 0, sizeof (dbg));
     m63f09_comp_slot (7, &icap_slot);
     m63f09_comp_slot (15, &map_slot);
+    m63f09_comp_slot (10, &iom_slot);
     comp_hw_reset ();
     m63f09_comp_ctrl (0);                               /* the AMC is reset too : LINK_CTRL is 0 */
     return SCPE_OK;
@@ -636,7 +743,25 @@ static t_stat comp_show_fault (FILE *st, UNIT *uptr, int32 val, CONST void *desc
     return SCPE_OK;
 }
 
+static t_stat comp_set_iommu (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
+{
+    if (cptr)
+        return SCPE_ARG;
+    comp_iommu = (uint32) val;
+    iom_reset ();
+    comp_irq_iommu (0);
+    return SCPE_OK;
+}
+
+static t_stat comp_show_iommu (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
+{
+    fprintf (st, comp_iommu ? "IOMMU" : "no IOMMU");
+    return SCPE_OK;
+}
+
 static MTAB comp_mod[] = {
+    { MTAB_XTD | MTAB_VDV, 1, "IOMMU", "IOMMU", &comp_set_iommu, &comp_show_iommu, NULL, "protection of the DMA (63F68)" },
+    { MTAB_XTD | MTAB_VDV, 0, NULL, "NOIOMMU", &comp_set_iommu, NULL, NULL, "no protection" },
     { MTAB_XTD | MTAB_VDV | MTAB_NMO | MTAB_VALR, 0, "FAULT", "FAULT=pair", &comp_set_fault, &comp_show_fault, NULL,
       "broken pair of the link seen by cp link" },
     { MTAB_XTD | MTAB_VDV | MTAB_NMO | MTAB_VALR, 0, "MEM", "MEM=n", &comp_set_mem, &comp_show_mem, NULL,

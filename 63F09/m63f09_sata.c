@@ -138,14 +138,14 @@ static uint32 transfer (int p, int wr, t_uint64 lba, uint32 n, t_uint64 addr)
         uint32 l = left > CHUNK ? CHUNK : left;
 
         if (wr) {
-            m63f09_comp_dma_rd (addr, buf, l);
+            m63f09_comp_dma_rd (M63F09_IOM_SATA (p), addr, buf, l);
             if (sim_fwrite (buf, 1, l, u->fileref) != l)
                 return 0x40;
         }
         else {
             if (sim_fread (buf, 1, l, u->fileref) != l)
                 return 0x40;
-            m63f09_comp_dma_wr (addr, buf, l);
+            m63f09_comp_dma_wr (M63F09_IOM_SATA (p), addr, buf, l);
         }
         addr += l;
         left -= l;
@@ -195,7 +195,7 @@ static void identify (int p, t_uint64 addr)
         le16 (100 + i, (uint32) (n >> (16 * i)));
     le16 (105, 8);                                      /* blocks of ranges of TRIM */
     le16 (169, 1);                                      /* TRIM */
-    m63f09_comp_dma_wr (addr, buf, SECTOR);
+    m63f09_comp_dma_wr (M63F09_IOM_SATA (p), addr, buf, SECTOR);
 }
 
 /* TRIM : ranges of 8 bytes, little-endian (LBA 48 bits, count 16 bits), in n blocks of 512 bytes ; the sectors read 0 after */
@@ -207,7 +207,7 @@ static uint32 trim (int p, uint32 n, t_uint64 addr)
     for (b = 0; b < n && !err; b++) {
         uint8 r[SECTOR];
 
-        m63f09_comp_dma_rd (addr + (t_uint64) b * SECTOR, r, SECTOR);
+        m63f09_comp_dma_rd (M63F09_IOM_SATA (p), addr + (t_uint64) b * SECTOR, r, SECTOR);
         for (i = 0; i < SECTOR && !err; i += 8) {
             t_uint64 lba = 0;
             uint32 cnt = r[i + 6] | ((uint32) r[i + 7] << 8);
@@ -244,7 +244,7 @@ static void identify_packet (int p, t_uint64 addr)
     le16 (63, 0x0007);
     le16 (76, 0x000E);                                  /* 1.5 3 6 Gbit/s, no NCQ */
     le16 (80, 0x0078);
-    m63f09_comp_dma_wr (addr, buf, SECTOR);
+    m63f09_comp_dma_wr (M63F09_IOM_SATA (p), addr, buf, SECTOR);
 }
 
 static uint32 cd_sectors (int p)
@@ -278,7 +278,7 @@ static void cd_answer (int p, const CMD *c, uint32 n)
         buf[n++] = 0;
     if (m > c->len - s->xfer)
         m = c->len - s->xfer;
-    m63f09_comp_dma_wr (c->addr + s->xfer, buf, m);
+    m63f09_comp_dma_wr (M63F09_IOM_SATA (p), c->addr + s->xfer, buf, m);
     s->xfer += m;
 }
 
@@ -388,7 +388,7 @@ static int packet (int p, const CMD *c)
             l = k * CDSECTOR;
             if (l > c->len - s->xfer)
                 l = c->len - s->xfer;
-            m63f09_comp_dma_rd (c->addr + s->xfer, buf, l);
+            m63f09_comp_dma_rd (M63F09_IOM_SATA (p), c->addr + s->xfer, buf, l);
             if (sim_fwrite (buf, 1, l, u->fileref) != l)
                 return sense (p, 3, 0x0C, 0);
             s->xfer += l;
@@ -496,7 +496,7 @@ static void reg_command (int p)
             for (i = 0; i < SECTOR - 1; i++)
                 sum += buf[i];
             buf[SECTOR - 1] = (uint8) (0x100 - (sum & 0xFF));
-            m63f09_comp_dma_wr (c.addr, buf, SECTOR);
+            m63f09_comp_dma_wr (M63F09_IOM_SATA (p), c.addr, buf, SECTOR);
             if (s->errf) {
                 s->abort_t |= s->sactive;
                 s->sactive = 0;
@@ -520,14 +520,14 @@ static int ring_work (int p)
 }
 
 /* A list of nl buffers : 0 when it is not the size of the command ; then the transfer, buffer after buffer */
-static int list_ok (t_uint64 list, uint32 nl, t_uint64 bytes)
+static int list_ok (int p, t_uint64 list, uint32 nl, t_uint64 bytes)
 {
     t_uint64 sum = 0;
     uint32 i;
     uint8 e[16];
 
     for (i = 0; i < nl; i++) {
-        m63f09_comp_dma_rd (list + 16 * (t_uint64) i, e, 16);
+        m63f09_comp_dma_rd (M63F09_IOM_SATA (p), list + 16 * (t_uint64) i, e, 16);
         if ((be32 (e + 4) & 3) || (be32 (e + 8) & 3) || !be32 (e + 8))
             return 0;
         sum += be32 (e + 8);
@@ -550,20 +550,20 @@ static uint32 list_transfer (int p, int wr, t_uint64 lba, uint32 n, t_uint64 lis
         t_uint64 addr;
         uint32 left;
 
-        m63f09_comp_dma_rd (list + 16 * (t_uint64) i, e, 16);
+        m63f09_comp_dma_rd (M63F09_IOM_SATA (p), list + 16 * (t_uint64) i, e, 16);
         addr = ((t_uint64) (be32 (e) & 0xF) << 32) | be32 (e + 4);
         for (left = be32 (e + 8); left; ) {
             uint32 l = left > CHUNK ? CHUNK : left;
 
             if (wr) {
-                m63f09_comp_dma_rd (addr, buf, l);
+                m63f09_comp_dma_rd (M63F09_IOM_SATA (p), addr, buf, l);
                 if (sim_fwrite (buf, 1, l, u->fileref) != l)
                     return 0x40;
             }
             else {
                 if (sim_fread (buf, 1, l, u->fileref) != l)
                     return 0x40;
-                m63f09_comp_dma_wr (addr, buf, l);
+                m63f09_comp_dma_wr (M63F09_IOM_SATA (p), addr, buf, l);
             }
             addr += l;
             left -= l;
@@ -580,7 +580,7 @@ static void ring_command (int p)
     uint8 d[32], st[8];
     uint32 op, flags, n, nl, code = 0, ata = 0x5000, err = 0, bytes = 0;
 
-    m63f09_comp_dma_rd (at, d, 24);
+    m63f09_comp_dma_rd (M63F09_IOM_SATA (p), at, d, 24);
     op = d[0];
     flags = d[1];
     lba = ((t_uint64) (be32 (d) & 0xFFFF) << 32) | be32 (d + 4);
@@ -590,7 +590,7 @@ static void ring_command (int p)
     if (!n)
         n = 65536;
     if (op > OP_TRIM || (addr & 3) || ((flags & 1) && (op > OP_WRITE || nl == 0 || nl > 256)) ||
-        ((flags & 1) && !list_ok (addr, nl, (t_uint64) n * SECTOR)))
+        ((flags & 1) && !list_ok (p, addr, nl, (t_uint64) n * SECTOR)))
         code = 3;
     else if (optical (p) && op <= OP_WRITE) {
         err = 0x04;
@@ -638,7 +638,7 @@ static void ring_command (int p)
     st[5] = (uint8) (bytes >> 16);
     st[6] = (uint8) (bytes >> 8);
     st[7] = (uint8) bytes;
-    m63f09_comp_dma_wr (at + 24, st, 8);
+    m63f09_comp_dma_wr (M63F09_IOM_SATA (p), at + 24, st, 8);
     s->tail = (s->tail + 1 >= s->size) ? 0 : s->tail + 1;
     s->coal_n++;                                        /* the coalescing : N ends or T us after the first */
     if ((s->coal & 0xFF) <= 1 || s->coal_n >= (s->coal & 0xFF)) {
@@ -666,7 +666,7 @@ static void kick (int p)
     else if (!s->nq) {
         uint8 c[2];
 
-        m63f09_comp_dma_rd (((((t_uint64) (s->base_hi & 0xF) << 32) | s->base_lo) + 32 * (t_uint64) s->tail + 8) & 0xFFFFFFFFFULL,
+        m63f09_comp_dma_rd (M63F09_IOM_SATA (p), ((((t_uint64) (s->base_hi & 0xF) << 32) | s->base_lo) + 32 * (t_uint64) s->tail + 8) & 0xFFFFFFFFFULL,
                             c, 2);
         n = ((uint32) c[0] << 8) | c[1];
     }

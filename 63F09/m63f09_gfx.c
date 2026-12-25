@@ -242,6 +242,7 @@ static void screen_draw (void)
     if (!win) {
         pix = (uint32 *) calloc ((size_t) w * h, 4);
         last = (uint32 *) calloc ((size_t) w * h, 4);
+        vid_set_keyboard_positional (TRUE);             /* PS/2 and USB give places of keys, the guest has the layout */
         if (!pix || !last || vid_open_window (&win, &gfx_dev, "63F45", w, h, SIM_VID_INPUTCAPTURED) != SCPE_OK) {
             win = NULL;
             screen_close ();
@@ -250,15 +251,17 @@ static void screen_draw (void)
         win_w = w;
         win_h = h;
     }
-    while (vid_poll_mouse (&mev) == SCPE_OK) {          /* the keyboard and the mouse of the window : PS/2 of the SoC and USB */
+    /* A key or a movement of the window goes to one device only, the PS/2 one of the SoC if it is there and enabled, else
+       the USB one : with both, a program that reads the two keyboards would see every key twice. */
+    while (vid_poll_mouse (&mev) == SCPE_OK) {
         buttons = (mev.b1_state != 0) | ((mev.b3_state != 0) << 1) | ((mev.b2_state != 0) << 2);
-        m63f09_ps2_window_mouse (mev.x_rel, mev.y_rel, buttons);
-        m63f09_usb_window_mouse (mev.x_rel, mev.y_rel, buttons);
+        if (!m63f09_ps2_window_mouse (mev.x_rel, mev.y_rel, buttons))
+            m63f09_usb_window_mouse (mev.x_rel, mev.y_rel, buttons);
     }
     m63f09_ps2_window_mouse (0, 0, buttons);
     while (vid_poll_kb (&ev) == SCPE_OK) {
-        m63f09_ps2_window_key (ev.key, ev.state == SIM_KEYPRESS_UP);
-        m63f09_usb_window_key (ev.key, ev.state == SIM_KEYPRESS_UP);
+        if (!m63f09_ps2_window_key (ev.key, ev.state == SIM_KEYPRESS_UP))
+            m63f09_usb_window_key (ev.key, ev.state == SIM_KEYPRESS_UP);
     }
     if (!fb_mem ())
         return;

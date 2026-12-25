@@ -51,6 +51,7 @@ int m63f09_why;                                         /* line of the last refu
 #define STOP_TRAP_INT   100
 static uint32 trap_pc;
 static int trap_cause;                                  /* 1 illegal instruction, 2 division by 0 */
+static int priv_viol;                                   /* privileged operation out of ring 0: TRAP after the instruction */
 #define TRAP_ILL()      (trap_pc = x->pc, trap_cause = 1, STOP_TRAP_INT)
 #define TRAP_DIV()      (trap_pc = x->pc, trap_cause = 2, STOP_TRAP_INT)
 
@@ -234,6 +235,9 @@ typedef struct {
     uint32 fpc, fend;                                   /* fpc, valid while PC = fpc and fpc /= fend (f8) */
     uint32 total;                                       /* cycles of the instruction, 0 until it is decoded */
     int vecmode;                                        /* the accesses are an interrupt vector fetch */
+    int user;                                           /* ring not 0 when the instruction begins */
+    uint8 cc0, md0;                                     /* CC, MD and masks then */
+    uint32 imask0;
 } ctx_t;
 
 /* A page fault is not a stop either: the registers are restored from the copy made before the instruction and the TRAP is taken
@@ -979,6 +983,22 @@ static void do_exception (ctx_t *x, int vec, int full)
     take_vector (x, vec);
 }
 
+/* Strict privilege (63F09.vhd, CC_TRAP): out of ring 0 an attempt to change I, F or an interrupt mask leaves them as they were
+   and takes the TRAP after the instruction.  MD(7:6), the cause of the last TRAP, is not a setting. */
+static void priv_check (ctx_t *x)
+{
+    m63f09_core_t *c = x->c;
+
+    if (!x->user)
+        return;
+    if (((c->cc ^ x->cc0) & (CC_I | CC_F)) || c->imask != x->imask0 || ((c->md ^ x->md0) & 0x3F)) {
+        c->cc = (uint8) ((c->cc & ~(CC_I | CC_F)) | (x->cc0 & (CC_I | CC_F)));
+        c->imask = x->imask0;
+        c->md = (uint8) ((c->md & 0xC0) | (x->md0 & 0x3F));
+        priv_viol = 1;
+    }
+}
+
 /* RTI: CC, then E tells a full frame from a fast one (63F09.vhd RTI_STATE...).  In 32 bits MD comes back too. */
 static void do_rti (ctx_t *x)
 {
@@ -994,6 +1014,7 @@ static void do_rti (ctx_t *x)
         c->md = (uint8) m;
         c->imask = m >> 8;
     }
+    priv_check (x);
     if (full) {
         if (x->wide && (c->md & (MD_IE | MD_DZ)) == (MD_IE | MD_DZ))
             m63f09_mmu_pf_rti (c);                      /* return from a page fault handler */
@@ -1156,7 +1177,8 @@ static int service_interrupts (m63f09_core_t *c, int *cycles, int *stop)
         return 0;
     }
     init_ctx (x, c);
-    if (find_int (c, &vec, &full)) {
+    /* LOCK holds the interrupts, NMI included, until UNLOCK (63F09.vhd, EVENT_PENDING) */
+    if ((c->wait || m63f09_bac_lock_owner () != c->id) && find_int (c, &vec, &full)) {
         m63f09_core_t snap = *c;
 
         ack_int (c, vec);
@@ -1795,6 +1817,10 @@ static int step_inner (m63f09_core_t *c, int *cycles)
     if (!dtab_ready)
         build_tables ();
     init_ctx (x, c);
+    x->user = m63f09_mmu_user (c);
+    x->cc0 = c->cc;
+    x->md0 = c->md;
+    x->imask0 = c->imask;
     x->fic = 1;
 
     b0 = f8 (x);
@@ -1962,6 +1988,10 @@ static int step_inner (m63f09_core_t *c, int *cycles)
                 case MN_LDMD: {
                     uint8 v = f8 (x);
 
+                    if (x->user) {                      /* ring not 0: read, ignored, TRAP after it */
+                        priv_viol = 1;
+                        break;
+                    }
                     if (c->s_loaded)
                         return TRAP_ILL ();             /* MD can only be loaded before S (63F09.vhd, LDMD) */
                     c->md = v;
@@ -1977,6 +2007,7 @@ static int step_inner (m63f09_core_t *c, int *cycles)
                     c->cc &= (uint8) m;
                     if (x->wide)
                         c->imask = m >> 8;              /* the mask word is loaded, not and-ed (LOAD_INTERRUPT_MASK_MD) */
+                    priv_check (x);
                     push_frame (x, 1);
                     c->wait = WAIT_CWAI;
                     break;
@@ -2047,8 +2078,12 @@ static int step_inner (m63f09_core_t *c, int *cycles)
                     }
                     break;
                 }
-                case MN_ENI: c->cc &= (uint8) ~(CC_I | CC_F); c->imask = 0; break;
-                case MN_DII: c->cc |= CC_I | CC_F; c->imask = 0xFFFFFF; break;
+                case MN_ENI:
+                    if (x->user) { priv_viol = 1; break; }
+                    c->cc &= (uint8) ~(CC_I | CC_F); c->imask = 0; break;
+                case MN_DII:
+                    if (x->user) { priv_viol = 1; break; }
+                    c->cc |= CC_I | CC_F; c->imask = 0xFFFFFF; break;
                 case MN_SEXV: {
                     t_uint64 vv = c->v;
 
@@ -2057,8 +2092,31 @@ static int step_inner (m63f09_core_t *c, int *cycles)
                     set_flag (x, CC_V, 0);
                     break;
                 }
-                case MN_LOCK: m63f09_bac_lock (c, 1); break;   /* the other cores wait (sim_instr) */
-                case MN_UNLOCK: m63f09_bac_lock (c, 0); break;
+                case MN_LOCK:
+                    if (x->user) { priv_viol = 1; break; }
+                    m63f09_bac_lock (c, 1); break;      /* the other cores wait (sim_instr) */
+                case MN_UNLOCK:
+                    if (x->user) { priv_viol = 1; break; }
+                    m63f09_bac_lock (c, 0); break;
+                case MN_CASB: {
+                    /* one instruction of the simulator, so atomic; [ea] is written only when it was equal to A, the flags are
+                       those of CMPA [ea] - A, and A gets what was there (63F09.vhd, CAS_*) */
+                    uint32 ea;
+                    uint8 t;
+                    t_uint64 res = 0;
+
+                    if (!x->wide)
+                        return TRAP_ILL ();             /* 32-bit state only */
+                    ea = get_ea (x, row, 1);
+                    if (x->stop) return x->stop;
+                    t = rd8 (x, ea);
+                    if (x->stop) return x->stop;
+                    alu_binop (x, O_CMP, t, c->a, 1, &res);
+                    if (t == c->a)
+                        wr8 (x, ea, c->b);
+                    c->a = t;
+                    break;
+                }
                 case MN_HCF: return STOP_HALT;
                 case MN_RTS: x->pc = (uint32) pulln (x, &c->s, x->ptrw) & x->amask; break;
                 case MN_DAA: do_daa (x); break;
@@ -2116,6 +2174,8 @@ static int step_inner (m63f09_core_t *c, int *cycles)
     }
     if (x->stop)
         return x->stop;
+    if (!(row->mn == MN_SWI || row->mn == MN_SWI2 || row->mn == MN_SWI3))
+        priv_check (x);                                 /* everything else that writes CC or MD */
     c->pc = x->upper | (x->pc & x->amask);
     return 0;
 }
@@ -2133,9 +2193,28 @@ static int step_core (m63f09_core_t *c, int *cycles)
         return 0;
     if (m63f09_mmu_active (c))
         snap = *c;                                      /* a page fault restores the registers: the instruction is replayed */
+    priv_viol = 0;
     r = step_inner (c, cycles);
     if (r == STOP_PF_INT)
         return deliver_pagefault (c, &snap, cycles);
+    if (r == 0 && priv_viol) {                          /* TRAP after the instruction, the stacked PC is the next one */
+        ctx_t xs, *x = &xs;
+
+        init_ctx (x, c);
+        c->md &= (uint8) ~(MD_IE | MD_DZ);              /* cause 00: privilege */
+        if (c->wait == WAIT_CWAI) {                     /* CWAI: the frame is stacked already */
+            c->wait = 0;
+            take_vector (x, V_TRAP);
+        } else
+            do_exception (x, V_TRAP, 1);
+        *cycles += 21;
+        if (x->stop == STOP_PF_INT)
+            return deliver_pagefault (c, &snap, cycles);
+        if (x->stop)
+            return x->stop;
+        c->pc = x->upper | (x->pc & x->amask);
+        return 0;
+    }
     if (r == STOP_TRAP_INT) {
         ctx_t xs, *x = &xs;
 

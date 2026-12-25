@@ -55,7 +55,7 @@ static struct {
     uint32 pend[2], mask[2], msi_addr, msi_data, n_msi, n_drop, n_bad, intx_cnt[4], intx_en, n_intx;
 } g;
 
-static int card_present = 0;
+static int card_present = 0;                            /* 1 : the test card ; 2 : the AHCI card */
 static uint8 root_cfg[4096], card_cfg[4096];
 static uint8 bar0[BAR_SIZE], bar2[BAR_SIZE], io[IO_SIZE];
 static uint32 todo;                     /* actions of the card : bit (offset - $F00) / 4 */
@@ -125,7 +125,7 @@ static void card_write (t_uint64 a, const uint8 *d, uint32 n)
     else if (in_range (a, g.hole_lo, g.hole_hi, g.hole_log2))
         g.n_drop++;
     else
-        m63f09_comp_dma_wr (a, d, n);
+        m63f09_comp_dma_wr (M63F09_IOM_PCIE, a, d, n);
 }
 
 static t_stat pcie_svc (UNIT *uptr)
@@ -147,7 +147,7 @@ static t_stat pcie_svc (UNIT *uptr)
     }
     if (t & (1u << 9)) {                                /* $F24 : DMA read ; an address of the hole is answered UR */
         if (!in_range (dma, g.msi_lo, g.msi_hi, g.msi_log2) && !in_range (dma, g.hole_lo, g.hole_hi, g.hole_log2)) {
-            m63f09_comp_dma_rd (dma, bar0 + 0x800, 4 * len);
+            m63f09_comp_dma_rd (M63F09_IOM_PCIE, dma, bar0 + 0x800, 4 * len);
             put_le32 (bar0 + 0xF28, le32 (bar0 + 0xF28) + 1);
         }
     }
@@ -180,6 +180,12 @@ static uint8 card_mask (uint32 r)
     static const uint8 bar[24] = { 0, 0, 0xFF, 0xFF,  0, 0, 0, 0,  0, 0, 0xFF, 0xFF,  0xFF, 0xFF, 0xFF, 0xFF,
                                    0, 0xF0, 0xFF, 0xFF,  0, 0, 0, 0 };
 
+    if (card_present == 2) {                            /* BAR5 : 8 KiB of memory */
+        static const uint8 abar[4] = { 0, 0xE0, 0xFF, 0xFF };
+
+        if (r >= 0x10 && r < 0x28)
+            return r >= 0x24 ? abar[r - 0x24] : 0;
+    }
     if (r >= 0x10 && r < 0x28)
         return bar[r - 0x10];
     return r == 4 ? 0x07 : r == 5 ? 0x04 : r == 0x0C || r == 0x3C || r >= 0x40 ? 0xFF : 0;
@@ -195,6 +201,14 @@ static void card_reset (void)
     put_le32 (card_cfg + 0x1C, 0x0000000A);
     put_le32 (card_cfg + 0x20, 0x00000001);             /* BAR4 : I/O */
     card_cfg[0x3D] = 1;                                 /* INTA */
+    if (card_present == 2) {
+        put_le32 (card_cfg + 0x00, 0x2922ABCD);
+        put_le32 (card_cfg + 0x08, 0x01060100);         /* class : SATA, AHCI */
+        memset (card_cfg + 0x10, 0, 24);
+        put_le32 (card_cfg + 0x24, 0xE0000000);
+    }
+    m63f09_ahci_reset ();
+    m63f09_ahci_master (0);
     memset (bar0, 0, sizeof (bar0));
     memset (bar2, 0, sizeof (bar2));
     memset (io, 0, sizeof (io));
@@ -214,6 +228,8 @@ static uint8 *card_byte (int kind, t_uint64 a, uint32 *off)
         *off = IO_SIZE;                                 /* no action */
         return io + (a - b);
     }
+    if (card_present == 2)
+        return NULL;                                    /* its registers : see m63f09_pcie_access */
     if (card_cfg[4] & 2) {
         t_uint64 b0 = le32 (card_cfg + 0x10) & ~0xFFFFu;
         t_uint64 b2 = ((t_uint64) le32 (card_cfg + 0x1C) << 32) | (le32 (card_cfg + 0x18) & ~0xFFFFu);
@@ -278,14 +294,29 @@ int m63f09_pcie_access (t_uint64 pa, uint8 *val, int wr)
             if (bus == g.sec && fn == 0) {
                 if (!wr)
                     *val = card_cfg[r];
-                else
+                else {
                     card_cfg[r] = (uint8) ((card_cfg[r] & ~card_mask (r)) | (*val & card_mask (r)));
+                    if (card_present == 2 && r == 4)
+                        m63f09_ahci_master ((card_cfg[4] & 4) != 0);
+                }
                 return 1;
             }
         }
     }
     else if (link_up ()) {
         a = (((t_uint64) g.pci_hi[w] << 32) | g.pci_lo[w]) + off;
+        if (card_present == 2 && w != W_IO && (card_cfg[4] & 2)) {
+            t_uint64 abar = le32 (card_cfg + 0x24) & ~0x1FFFu;
+
+            if (a >= abar && a < abar + 0x2000) {
+                m63f09_ahci_access ((uint32) (a - abar), val, wr);
+                if (wr)
+                    g.n_wr++;
+                else
+                    g.n_rd++;
+                return 1;
+            }
+        }
         p = card_byte (w == W_IO, a, &o);
         if (p) {
             if (wr) {
@@ -464,7 +495,7 @@ static t_stat pcie_set_card (UNIT *uptr, int32 val, CONST char *cptr, void *desc
 
 static t_stat pcie_show_card (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
 {
-    fprintf (st, "%s", card_present ? "test card under the root port" : "no card");
+    fprintf (st, "%s", card_present == 2 ? "AHCI card under the root port" : card_present ? "test card under the root port" : "no card");
     return SCPE_OK;
 }
 
@@ -476,6 +507,7 @@ static REG pcie_reg[] = {
 
 static MTAB pcie_mod[] = {
     { MTAB_XTD | MTAB_VDV, 1, NULL, "CARD", &pcie_set_card, NULL, NULL, "A test card under the root port" },
+    { MTAB_XTD | MTAB_VDV, 2, NULL, "AHCI", &pcie_set_card, NULL, NULL, "An AHCI SATA card (units AHCI0, AHCI1)" },
     { MTAB_XTD | MTAB_VDV, 0, NULL, "NOCARD", &pcie_set_card, NULL, NULL, "No card (default) : the link is down" },
     { MTAB_XTD | MTAB_VDV | MTAB_NMO, 0, "SLOT", NULL, NULL, &pcie_show_card, NULL, "What is plugged" },
     { 0 }

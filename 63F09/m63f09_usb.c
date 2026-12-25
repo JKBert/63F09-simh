@@ -23,7 +23,8 @@
    An EHCI controller with one root port in the slot 8 : registers of 32 bits contiguous, read and written as they are by a
    big-endian access of 32 bits.  The descriptors are in the memory of the companion, big-endian at reset (X_CTRL.DESC_BE).
    Behind the root port, the hub of the board (high speed, 4 ports, one translator) with a keyboard on its port 1 and a mouse on
-   its port 2 (low speed, boot protocol), fed by the window of the graphics.  PHY and hub are held in reset until X_CTRL says.
+   its port 2 (low speed, boot protocol), fed by the window of the graphics.  ATTACH USB1 <file> plugs a mass storage (bulk
+   only, high speed) in the port 3.  PHY and hub are held in reset until X_CTRL says.
    The schedule runs every micro-frame of 125 us of the processor ; a split transaction is one transaction, the queue head must
    carry the address of the hub and the port of the device.  Not modelled: isochronous devices (there is none : the transactions
    of an iTD or siTD end with XactErr), PING and NYET, the errors of the bus, the data toggle seen by the devices.
@@ -45,16 +46,19 @@
 #define D_HUB           0
 #define D_KBD           1
 #define D_MOUSE         2
-#define NDEV            3
+#define D_DISK          3                   /* a mass storage, port 3 of the hub, high speed */
+#define NDEV            4
+#define SECTOR          512
 #define NPORT           4
 #define QLEN            32
 
 extern DEVICE usb_dev;
-static UNIT usb_unit;
+static UNIT usb_unit[2];                    /* 0 : the schedule ; 1 : the file of the USB disk */
 
 typedef struct {
     int present;                        /* plugged (SET USB) */
     uint32 addr, newaddr, config;
+    uint32 boot;                        /* SET_PROTOCOL : 0 the report protocol (after a reset), 1 the boot one */
     uint8 setup[8], data[256];
     int len, pos, stall;
     uint8 q[QLEN][8];                   /* the reports of the interrupt endpoint */
@@ -75,6 +79,16 @@ static dev_t_usb dv[NDEV];
 static uint8 kbd_mod, kbd_keys[6], kbd_leds;
 static int mouse_dx, mouse_dy, mouse_btn, mouse_sent;
 
+/* the mass storage, bulk only transport : a command block, the data, the status */
+static struct {
+    int stage;                          /* 0 : waits for a CBW ; 1 : data ; 2 : the CSW is due */
+    int in, write;
+    uint32 tag, left, lba, at, residue;
+    uint8 status, key, asc;
+    uint8 data[SECTOR];
+    int have;                           /* bytes of data : read, what is ready ; write, what is received */
+} ms;
+
 /* ---------------------------------------------------------------- the descriptors of the devices */
 
 static const uint8 hub_devd[18] = { 18, 1, 0x00, 0x02, 9, 0, 1, 64, 0x51, 0x04, 0x25, 0x81, 0x00, 0x01, 0, 0, 0, 1 };
@@ -82,6 +96,9 @@ static const uint8 hub_cfg[25] = { 9, 2, 25, 0, 1, 1, 0, 0xE0, 0,   9, 4, 0, 0, 
 static const uint8 hub_hubd[9] = { 9, 0x29, NPORT, 0x09, 0x00, 50, 100, 0x00, 0xFF };
 static const uint8 kbd_devd[18] = { 18, 1, 0x10, 0x01, 0, 0, 0, 8, 0x09, 0x12, 0x01, 0x00, 0x00, 0x01, 0, 0, 0, 1 };
 static const uint8 mouse_devd[18] = { 18, 1, 0x10, 0x01, 0, 0, 0, 8, 0x09, 0x12, 0x02, 0x00, 0x00, 0x01, 0, 0, 0, 1 };
+static const uint8 disk_devd[18] = { 18, 1, 0x00, 0x02, 0, 0, 0, 64, 0x09, 0x12, 0x03, 0x00, 0x00, 0x01, 0, 0, 0, 1 };
+static const uint8 disk_cfg[32] = { 9, 2, 32, 0, 1, 1, 0, 0x80, 50,   9, 4, 0, 0, 2, 8, 6, 0x50, 0,
+                                    7, 5, 0x81, 2, 0, 2, 0,           7, 5, 0x02, 2, 0, 2, 0 };
 static const uint8 kbd_rep[63] = {
     0x05, 0x01, 0x09, 0x06, 0xA1, 0x01, 0x05, 0x07, 0x19, 0xE0, 0x29, 0xE7, 0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x08,
     0x81, 0x02, 0x95, 0x01, 0x75, 0x08, 0x81, 0x01, 0x95, 0x05, 0x75, 0x01, 0x05, 0x08, 0x19, 0x01, 0x29, 0x05, 0x91, 0x02,
@@ -109,18 +126,21 @@ static int hid_config (uint8 *d, int mouse)
 
 static void dev_bus_reset (int i)
 {
-    dv[i].addr = dv[i].newaddr = dv[i].config = 0;
+    dv[i].addr = dv[i].newaddr = dv[i].config = dv[i].boot = 0;
     dv[i].len = dv[i].pos = dv[i].stall = 0;
+    if (i == D_DISK)
+        ms.stage = 0;
 }
 
 static void port_update (int n)
 {
-    int d = n < 2 ? D_KBD + n : -1;
+    int d = n < 3 ? D_KBD + n : -1;
     uint32 *p = &u.pstat[n];
     uint32 con = d >= 0 && dv[d].present && (*p & 0x100);
 
     if (con != (*p & 1)) {
-        *p = (*p & ~0x203u) | con | (con ? 0x200 : 0) | 0x10000;    /* low speed */
+        /* low speed, or high speed for the disk */
+        *p = (*p & ~0x603u) | con | (con ? (d == D_DISK ? 0x400 : 0x200) : 0) | 0x10000;
         if (d >= 0)
             dev_bus_reset (d);
     }
@@ -136,7 +156,7 @@ static int control (int i)
 
     if (type == 0x80 && req == 6) {                                 /* GET_DESCRIPTOR of the device */
         if ((val >> 8) == 1) {
-            memcpy (d->data, i == D_HUB ? hub_devd : i == D_KBD ? kbd_devd : mouse_devd, 18);
+            memcpy (d->data, i == D_HUB ? hub_devd : i == D_KBD ? kbd_devd : i == D_DISK ? disk_devd : mouse_devd, 18);
             n = 18;
         }
         else if ((val >> 8) == 2) {
@@ -144,13 +164,23 @@ static int control (int i)
                 memcpy (d->data, hub_cfg, sizeof (hub_cfg));
                 n = sizeof (hub_cfg);
             }
+            else if (i == D_DISK) {
+                memcpy (d->data, disk_cfg, sizeof (disk_cfg));
+                n = sizeof (disk_cfg);
+            }
             else
                 n = hid_config (d->data, i == D_MOUSE);
         }
         else
             return -1;
     }
-    else if (type == 0x81 && req == 6 && i != D_HUB && (val >> 8) == 0x22) {
+    else if (i == D_DISK && type == 0xA1 && req == 254) {           /* GET MAX LUN */
+        d->data[0] = 0;
+        n = 1;
+    }
+    else if (i == D_DISK && ((type == 0x21 && req == 255) || (type == 2 && req == 1)))  /* reset ; CLEAR_FEATURE (halt) */
+        ms.stage = 0;
+    else if (type == 0x81 && req == 6 && (i == D_KBD || i == D_MOUSE) && (val >> 8) == 0x22) {
         n = i == D_KBD ? sizeof (kbd_rep) : sizeof (mouse_rep);
         memcpy (d->data, i == D_KBD ? kbd_rep : mouse_rep, n);
     }
@@ -194,7 +224,7 @@ static int control (int i)
         else if (req == 3 && val == 4) {                            /* PORT_RESET : done at once */
             if (*p & 1) {
                 *p |= 0x100002;
-                if (port <= 2)
+                if (port <= 3)
                     dev_bus_reset (D_KBD + port - 1);
             }
         }
@@ -208,14 +238,25 @@ static int control (int i)
     }
     else if (i == D_HUB && (type == 0x23 || type == 0x20))          /* CLEAR_TT_BUFFER, features of the hub */
         n = 0;
-    else if (i != D_HUB && type == 0x21 && (req == 10 || req == 11))    /* SET_IDLE, SET_PROTOCOL */
+    else if (i != D_HUB && type == 0x21 && req == 10)               /* SET_IDLE */
         n = 0;
+    else if (i != D_HUB && type == 0x21 && req == 11)               /* SET_PROTOCOL */
+        d->boot = !val;
+    else if (i != D_HUB && type == 0xA1 && req == 3) {              /* GET_PROTOCOL */
+        d->data[0] = (uint8) !d->boot;
+        n = 1;
+    }
     else if (i == D_KBD && type == 0x21 && req == 9)                /* SET_REPORT : the LEDs */
         n = 0;
     else if (i != D_HUB && type == 0xA1 && req == 1) {              /* GET_REPORT */
         memset (d->data, 0, 8);
         n = i == D_KBD ? 8 : 3;
-        if (i == D_KBD) {
+        if (i == D_KBD && d->qn) {                                  /* keys of SET USB PRESS, not yet read : */
+            memcpy (d->data, d->q[d->qh], 8);                       /* the states which the keyboard went through, */
+            d->qh = (d->qh + 1) % QLEN;                             /* one by request */
+            d->qn--;
+        }
+        else if (i == D_KBD) {
             d->data[0] = kbd_mod;
             memcpy (d->data + 2, kbd_keys, 6);
         }
@@ -309,11 +350,162 @@ void m63f09_usb_window_mouse (int dx, int dy, int buttons)
     mouse_btn = buttons & 7;
 }
 
+static void put_be32 (uint8 *p, uint32 v)
+{
+    p[0] = (uint8) (v >> 24);
+    p[1] = (uint8) (v >> 16);
+    p[2] = (uint8) (v >> 8);
+    p[3] = (uint8) v;
+}
+
+static uint32 disk_blocks (void)
+{
+    return (usb_unit[1].flags & UNIT_ATT) ? (uint32) (sim_fsize_ex (usb_unit[1].fileref) / SECTOR) : 0;
+}
+
+/* the next block of a READ (10) */
+static int disk_sector (void)
+{
+    sim_fseeko (usb_unit[1].fileref, (t_offset) ms.lba * SECTOR, SEEK_SET);
+    ms.at = 0;
+    ms.have = SECTOR;
+    ms.lba++;
+    return sim_fread (ms.data, 1, SECTOR, usb_unit[1].fileref) == SECTOR;
+}
+
+/* the SCSI command of a CBW : what the data phase will carry */
+static void disk_command (const uint8 *c, uint32 length)
+{
+    uint32 lba = ((uint32) c[2] << 24) | (c[3] << 16) | (c[4] << 8) | c[5], n = ((uint32) c[7] << 8) | c[8];
+    uint32 blocks = disk_blocks (), size = 0;
+
+    ms.status = 0;
+    ms.write = 0;
+    ms.at = ms.have = 0;
+    memset (ms.data, 0, sizeof (ms.data));
+    if (c[0] == 0x12) {                                     /* INQUIRY */
+        ms.data[1] = 0x80;
+        ms.data[3] = 2;
+        ms.data[4] = 31;
+        memcpy (ms.data + 8, "SIMH    63F09 USB DISK  1.0 ", 28);
+        size = 36;
+        ms.have = (int) size;
+    }
+    else if (c[0] == 0x03) {                                /* REQUEST SENSE */
+        ms.data[0] = 0x70;
+        ms.data[2] = ms.key;
+        ms.data[7] = 10;
+        ms.data[12] = ms.asc;
+        ms.key = ms.asc = 0;
+        size = 18;
+        ms.have = (int) size;
+    }
+    else if (!blocks) {
+        ms.status = 1;
+        ms.key = 2;
+        ms.asc = 0x3A;
+    }
+    else if (c[0] == 0x25) {                                /* READ CAPACITY (10) */
+        put_be32 (ms.data, blocks - 1);
+        put_be32 (ms.data + 4, SECTOR);
+        size = 8;
+        ms.have = (int) size;
+    }
+    else if (c[0] == 0x28 || c[0] == 0x2A) {                /* READ, WRITE (10) */
+        if (lba > blocks || n > blocks - lba) {
+            ms.status = 1;
+            ms.key = 5;
+            ms.asc = 0x21;
+        }
+        else {
+            ms.lba = lba;
+            ms.write = c[0] == 0x2A;
+            size = n * SECTOR;
+        }
+    }
+    else if (c[0] != 0x00) {                                /* TEST UNIT READY is done */
+        ms.status = 1;
+        ms.key = 5;
+        ms.asc = 0x20;
+    }
+    ms.left = size < length ? size : length;
+    ms.residue = length - ms.left;
+    ms.stage = length ? 1 : 2;
+    if (!ms.left)
+        ms.stage = 2;                                       /* nothing to move : the status says it */
+}
+
+/* a bulk transaction of the disk */
+static int disk_bulk (int ep, int pid, uint8 *buf, int len)
+{
+    int n;
+
+    if (ep == 2 && pid == PID_OUT) {
+        if (ms.stage == 0) {
+            if (len != 31 || memcmp (buf, "USBC", 4))
+                return SIE_STALL;
+            ms.tag = buf[4] | (buf[5] << 8) | (buf[6] << 16) | ((uint32) buf[7] << 24);
+            ms.in = (buf[12] & 0x80) != 0;
+            disk_command (buf + 15, buf[8] | (buf[9] << 8) | (buf[10] << 16) | ((uint32) buf[11] << 24));
+            return len;
+        }
+        if (ms.stage != 1 || ms.in || !ms.write)
+            return SIE_STALL;
+        for (n = 0; n < len && ms.left; n++, ms.left--) {
+            ms.data[ms.have++] = buf[n];
+            if (ms.have == SECTOR) {
+                sim_fseeko (usb_unit[1].fileref, (t_offset) ms.lba++ * SECTOR, SEEK_SET);
+                if (sim_fwrite (ms.data, 1, SECTOR, usb_unit[1].fileref) != SECTOR)
+                    ms.status = 1;
+                ms.have = 0;
+            }
+        }
+        if (!ms.left)
+            ms.stage = 2;
+        return len;
+    }
+    if (ep == 1 && pid == PID_IN) {
+        if (ms.stage == 1 && ms.in) {
+            if (!ms.write && ms.at >= (uint32) ms.have && !disk_sector ()) {
+                ms.status = 1;
+                ms.residue += ms.left;
+                ms.stage = 2;
+                return 0;
+            }
+            n = ms.have - (int) ms.at;
+            if (n > len)
+                n = len;
+            if ((uint32) n > ms.left)
+                n = (int) ms.left;
+            memcpy (buf, ms.data + ms.at, n);
+            ms.at += n;
+            ms.left -= n;
+            if (!ms.left)
+                ms.stage = 2;
+            return n;
+        }
+        if (ms.stage == 2) {
+            if (len < 13)
+                return SIE_ERR;
+            memcpy (buf, "USBS", 4);
+            for (n = 0; n < 4; n++) {
+                buf[4 + n] = (uint8) (ms.tag >> (8 * n));
+                buf[8 + n] = (uint8) (ms.residue >> (8 * n));
+            }
+            buf[12] = ms.status;
+            ms.stage = 0;
+            return 13;
+        }
+        return SIE_NAK;
+    }
+    return SIE_STALL;
+}
+
 /* One transaction : the bytes moved, or SIE_NAK, SIE_STALL, SIE_ERR */
 static int xact (int i, int ep, int pid, uint8 *buf, int len)
 {
     dev_t_usb *d = &dv[i];
-    int mps = i == D_HUB ? 64 : 8, n;
+    int mps = i == D_HUB || i == D_DISK ? 64 : 8, n;
 
     if (ep == 0) {
         if (pid == PID_SETUP) {
@@ -350,6 +542,8 @@ static int xact (int i, int ep, int pid, uint8 *buf, int len)
         }
         return len;                                     /* OUT : data or status */
     }
+    if (i == D_DISK)
+        return d->config ? disk_bulk (ep, pid, buf, len) : SIE_STALL;
     if (ep != 1 || pid != PID_IN || !d->config)
         return SIE_STALL;
     if (i == D_HUB) {
@@ -392,8 +586,11 @@ static int usb_find (uint32 addr, int high, uint32 hubaddr, uint32 port)
 {
     if (!u.enabled)
         return -1;
-    if (high)
-        return dv[D_HUB].addr == addr ? D_HUB : -1;
+    if (high) {
+        if (dv[D_HUB].addr == addr)
+            return D_HUB;
+        return dv[D_HUB].config && (u.pstat[2] & 2) && dv[D_DISK].addr == addr ? D_DISK : -1;
+    }
     if (port >= 1 && port <= 2 && hubaddr == dv[D_HUB].addr && dv[D_HUB].config && (u.pstat[port - 1] & 2) &&
         dv[D_KBD + port - 1].addr == addr)
         return D_KBD + (int) port - 1;
@@ -407,7 +604,7 @@ static uint32 rd32 (uint32 a)
     uint8 b[4];
     t_uint64 pa = ((t_uint64) u.dsseg << 32) | a;
 
-    m63f09_comp_dma_rd (pa, b, 4);
+    m63f09_comp_dma_rd (M63F09_IOM_USB, pa, b, 4);
     if (u.desc_be)
         return ((uint32) b[0] << 24) | (b[1] << 16) | (b[2] << 8) | b[3];
     return ((uint32) b[3] << 24) | (b[2] << 16) | (b[1] << 8) | b[0];
@@ -420,7 +617,7 @@ static void wr32 (uint32 a, uint32 v)
 
     for (i = 0; i < 4; i++)
         b[i] = (uint8) (v >> (u.desc_be ? 24 - 8 * i : 8 * i));
-    m63f09_comp_dma_wr (((t_uint64) u.dsseg << 32) | a, b, 4);
+    m63f09_comp_dma_wr (M63F09_IOM_USB, ((t_uint64) u.dsseg << 32) | a, b, 4);
 }
 
 /* The queue head at qa (words of q), at most max transactions */
@@ -473,7 +670,7 @@ static void run_qh (uint32 qa, uint32 *q, int max)
 
             if (p > 4)
                 break;
-            m63f09_comp_dma_rd (((t_uint64) (q[12 + p] & 15) << 32) | (q[7 + p] & ~0xFFFu) | (o & 0xFFF), buf + k, 1);
+            m63f09_comp_dma_rd (M63F09_IOM_USB, ((t_uint64) (q[12 + p] & 15) << 32) | (q[7 + p] & ~0xFFFu) | (o & 0xFFF), buf + k, 1);
         }
         u.cnt[0]++;
         r = d < 0 ? SIE_ERR : xact (d, (chars >> 8) & 15, (int) pid, buf, (int) (pid == PID_IN ? mps : len));
@@ -512,7 +709,7 @@ static void run_qh (uint32 qa, uint32 *q, int max)
 
                 if (p > 4)
                     break;
-                m63f09_comp_dma_wr (((t_uint64) (q[12 + p] & 15) << 32) | (q[7 + p] & ~0xFFFu) | (o & 0xFFF), buf + k, 1);
+                m63f09_comp_dma_wr (M63F09_IOM_USB, ((t_uint64) (q[12 + p] & 15) << 32) | (q[7 + p] & ~0xFFFu) | (o & 0xFFF), buf + k, 1);
             }
         }
         total -= (uint32) r;
@@ -612,8 +809,8 @@ static void usb_irq (void)
 
 static void usb_sched (void)
 {
-    if (!sim_is_active (&usb_unit) && (u.rs || u.iaad))
-        sim_activate (&usb_unit, (int32) (125.0e-6 * (double) m63f09_cpu_hz) + 1);
+    if (!sim_is_active (&usb_unit[0]) && (u.rs || u.iaad))
+        sim_activate (&usb_unit[0], (int32) (125.0e-6 * (double) m63f09_cpu_hz) + 1);
 }
 
 static t_stat usb_svc (UNIT *uptr)
@@ -681,7 +878,7 @@ static void usb_hcreset (void)
     u.itc = 8;
     memset (u.cnt, 0, sizeof (u.cnt));
     bus_reset_all ();
-    sim_cancel (&usb_unit);
+    sim_cancel (&usb_unit[0]);
     port_connect ();                                    /* seen again, with a change */
     usb_irq ();
 }
@@ -854,12 +1051,39 @@ static t_stat usb_set_key (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
 
 static t_stat usb_show_bus (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
 {
-    fprintf (st, "hub %s, keyboard %s, mouse %s", dv[D_HUB].present ? "on" : "off", dv[D_KBD].present ? "on" : "off",
-             dv[D_MOUSE].present ? "on" : "off");
+    fprintf (st, "hub %s, keyboard %s, mouse %s, disk %s", dv[D_HUB].present ? "on" : "off",
+             dv[D_KBD].present ? "on" : "off", dv[D_MOUSE].present ? "on" : "off", dv[D_DISK].present ? "on" : "off");
     return SCPE_OK;
 }
 
-static UNIT usb_unit = { UDATA (&usb_svc, 0, 0) };
+static t_stat usb_attach (UNIT *uptr, CONST char *cptr)
+{
+    t_stat r;
+
+    if (uptr != &usb_unit[1])
+        return SCPE_NOATT;
+    r = attach_unit (uptr, cptr);
+    if (r == SCPE_OK) {                                     /* plugged in the port 3 */
+        dv[D_DISK].present = 1;
+        dev_bus_reset (D_DISK);
+        port_update (2);
+    }
+    return r;
+}
+
+static t_stat usb_detach (UNIT *uptr)
+{
+    if (uptr == &usb_unit[1]) {
+        dv[D_DISK].present = 0;
+        port_update (2);
+    }
+    return detach_unit (uptr);
+}
+
+static UNIT usb_unit[2] = {
+    { UDATA (&usb_svc, 0, 0) },
+    { UDATA (NULL, UNIT_ATTABLE | UNIT_FIX, 0) },
+};
 
 static REG usb_reg[] = {
     { NULL }
@@ -883,8 +1107,8 @@ static const char *usb_description (DEVICE *dptr)
 }
 
 DEVICE usb_dev = {
-    "USB", &usb_unit, usb_reg, usb_mod,
-    1, 16, 32, 1, 16, 8,
-    NULL, NULL, &usb_reset, NULL, NULL, NULL,
+    "USB", usb_unit, usb_reg, usb_mod,
+    2, 16, 32, 1, 16, 8,
+    NULL, NULL, &usb_reset, NULL, &usb_attach, &usb_detach,
     NULL, DEV_DEBUG, 0, NULL, NULL, NULL, NULL, NULL, NULL, &usb_description
 };

@@ -206,12 +206,22 @@ uint8 *m63f09_gfx_ptr (t_addr off);
 int m63f09_gfx_edid (unsigned off);
 /* The masters of the memory of the companion : n bytes at its address a (out of the memory : reads $FF, writes lost) */
 int m63f09_pcie_access (t_uint64 pa, uint8 *val, int wr);
+void m63f09_ahci_reset (void);                          /* the AHCI card under the PCIe (m63f09_ahci.c) */
+void m63f09_ahci_master (int on);
+void m63f09_ahci_access (uint32 off, uint8 *val, int wr);
 void m63f09_usb_window_key (uint32 key, int up);
 void m63f09_usb_window_mouse (int dx, int dy, int buttons);
-void m63f09_ps2_window_key (uint32 key, int up);
-void m63f09_ps2_window_mouse (int dx, int dy, int buttons);
-void m63f09_comp_dma_rd (t_uint64 a, uint8 *buf, uint32 n);
-void m63f09_comp_dma_wr (t_uint64 a, const uint8 *buf, uint32 n);
+t_bool m63f09_ps2_window_key (uint32 key, int up);
+t_bool m63f09_ps2_window_mouse (int dx, int dy, int buttons);
+/* client : the number for the IOMMU (0 : not filtered) */
+#define M63F09_IOM_CLIENTS  8
+#define M63F09_IOM_SATA(p)  (1 + (p))
+#define M63F09_IOM_PQ       5
+#define M63F09_IOM_PCIE     6
+#define M63F09_IOM_ETH      7
+#define M63F09_IOM_USB      8
+void m63f09_comp_dma_rd (int client, t_uint64 a, uint8 *buf, uint32 n);
+void m63f09_comp_dma_wr (int client, t_uint64 a, const uint8 *buf, uint32 n);
 uint8 *m63f09_amc_byte_ptr (t_addr pa);
 uint8 *m63f09_amc_byte_ptr_dbg (t_addr pa);
 int m63f09_amc_byte_rd (t_addr pa, uint8 *val);
@@ -252,6 +262,7 @@ int m63f09_disasm (FILE *of, t_addr addr, const uint8 *mem, int avail, uint16 ar
 #define MMU_WRITE       3
 #define MMU_VECTOR      4                               /* interrupt vector: ring 0 */
 int m63f09_mmu_active (const m63f09_core_t *c);
+int m63f09_mmu_user (const m63f09_core_t *c);             /* MMU enabled and ring not 0: privileged operations */
 int m63f09_mmu_fuse_active (const m63f09_core_t *c);    /* FUSE is not 0: the interrupt lines are masked */
 void m63f09_mmu_set_total (const m63f09_core_t *c, uint32 total);
 void m63f09_mmu_advance (const m63f09_core_t *c, int cycles);

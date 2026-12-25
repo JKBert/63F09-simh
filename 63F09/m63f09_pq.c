@@ -76,7 +76,7 @@ static t_stat pq_svc (UNIT *uptr)
         memset (a, 0, sizeof (a));
         memset (b, 0, sizeof (b));
         for (i = 0; i < pq.nsrc; i++) {
-            m63f09_comp_dma_rd (((t_uint64) pq.src[i] + line) * PQ_LINE, in, PQ_LINE);
+            m63f09_comp_dma_rd (M63F09_IOM_PQ, ((t_uint64) pq.src[i] + line) * PQ_LINE, in, PQ_LINE);
             for (k = 0; k < PQ_LINE; k++) {
                 a[k] ^= gf_mul ((uint8) pq.coef[i], in[k]);
                 b[k] ^= gf_mul ((uint8) (pq.coef[i] >> 8), in[k]);
@@ -90,9 +90,9 @@ static t_stat pq_svc (UNIT *uptr)
         }
         if (!(pq.ctrl & 0x04)) {
             if (pq.ctrl & 0x10)
-                m63f09_comp_dma_wr (((t_uint64) pq.dst_a + line) * PQ_LINE, a, PQ_LINE);
+                m63f09_comp_dma_wr (M63F09_IOM_PQ, ((t_uint64) pq.dst_a + line) * PQ_LINE, a, PQ_LINE);
             if (pq.ctrl & 0x20)
-                m63f09_comp_dma_wr (((t_uint64) pq.dst_b + line) * PQ_LINE, b, PQ_LINE);
+                m63f09_comp_dma_wr (M63F09_IOM_PQ, ((t_uint64) pq.dst_b + line) * PQ_LINE, b, PQ_LINE);
         }
     }
     pq.status = (pq.status & ~ST_BUSY) | ST_DONE;

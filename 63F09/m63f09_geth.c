@@ -304,11 +304,11 @@ static void receive (const uint8 *frame, uint32 len)
         return;
     }
     da = desc_addr (g.rxb_hi, g.rxb_lo, g.rxt);
-    m63f09_comp_dma_rd (da, d, 16);
+    m63f09_comp_dma_rd (M63F09_IOM_ETH, da, d, 16);
     buf = (((t_uint64) (d[3] & 0xF) << 32) | ((t_uint64) be16 (d + 4) << 16) | be16 (d + 6)) & ~(t_uint64) 7;
     size = be16 (d + 8);
     wl = len > size ? size : len;
-    m63f09_comp_dma_wr (buf, f, wl);
+    m63f09_comp_dma_wr (M63F09_IOM_ETH, buf, f, wl);
     status = 0x0001 | (mc << 5) | (bc << 6);
     if (wl < len) {
         status |= 0x0080;
@@ -331,7 +331,7 @@ static void receive (const uint8 *frame, uint32 len)
     put16 (d + 10, status);
     put16 (d + 12, len);
     put16 (d + 14, raw);
-    m63f09_comp_dma_wr (da + 10, d + 10, ((g.ctrl & CTRL_RX_CSUM) || vtag) ? 6 : 4);
+    m63f09_comp_dma_wr (M63F09_IOM_ETH, da + 10, d + 10, ((g.ctrl & CTRL_RX_CSUM) || vtag) ? 6 : 4);
     g.rxt = (g.rxt + 1 >= g.rxsz) ? 0 : g.rxt + 1;
     count (C_RX);
     event (IRQ_RX);
@@ -470,7 +470,7 @@ static int transmit (void)
     do {                                                /* all the descriptors of the packet, up to TX_HEAD */
         if (idx == g.txh)
             return -1;                                  /* the last one has not been given yet */
-        m63f09_comp_dma_rd (desc_addr (g.txb_hi, g.txb_lo, idx), d, 16);
+        m63f09_comp_dma_rd (M63F09_IOM_ETH, desc_addr (g.txb_hi, g.txb_lo, idx), d, 16);
         if (!n)
             memcpy (first, d, 16);
         i = be16 (d + 8);
@@ -478,7 +478,7 @@ static int transmit (void)
             bad = 1;
         if (n < MAX_TSO_SEG && len + i <= BUF_SIZE - 256) {
             addr[n] = desc_addr (g.txb_hi, g.txb_lo, idx);
-            m63f09_comp_dma_rd (((t_uint64) (d[3] & 0xF) << 32) | ((t_uint64) be16 (d + 4) << 16) | be16 (d + 6), txf + len, i);
+            m63f09_comp_dma_rd (M63F09_IOM_ETH, ((t_uint64) (d[3] & 0xF) << 32) | ((t_uint64) be16 (d + 4) << 16) | be16 (d + 6), txf + len, i);
             len += i;
         }
         else
@@ -521,7 +521,7 @@ static int transmit (void)
         uint8 s[2];
 
         put16 (s, status);
-        m63f09_comp_dma_wr (addr[i] + 10, s, 2);
+        m63f09_comp_dma_wr (M63F09_IOM_ETH, addr[i] + 10, s, 2);
     }
     g.txt = idx;
     count ((status & 2) ? C_REFUSED : C_TX);
