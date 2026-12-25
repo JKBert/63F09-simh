@@ -235,6 +235,7 @@ typedef struct {
     uint32 fpc, fend;                                   /* fpc, valid while PC = fpc and fpc /= fend (f8) */
     uint32 total;                                       /* cycles of the instruction, 0 until it is decoded */
     int vecmode;                                        /* the accesses are an interrupt vector fetch */
+    int *cycles;                                        /* where the cycles of the instruction are counted */
     int user;                                           /* ring not 0 when the instruction begins */
     uint8 cc0, md0;                                     /* CC, MD and masks then */
     uint32 imask0;
@@ -690,6 +691,21 @@ static uint32 *index_reg (ctx_t *x, int rr)
 }
 
 /* dw: width in bytes of the datum (1, 2, 4, 8): the step of ,R++ and ,--R in the 32-bit state */
+/* The cycles of an indexed mode above those of the table, which gives the shortest form (,R or an offset of 5 bits).  By the low
+   nibble of the postbyte, direct and indirect ; measured on the RTL in 32-bit state, the only one they are added in. */
+static void idx_cycles (ctx_t *x, uint8 low, int ind, int scaled_ind)
+{
+    static const uint8 direct[16]   = { 1, 1, 0, 0, 0, 0, 0, 0, 1, 4, 0, 0, 1, 4, 0, 1 };
+    static const uint8 indirect[16] = { 0, 6, 0, 7, 7, 7, 7, 7, 7, 10, 7, 7, 7, 10, 7, 9 };
+    int n = scaled_ind ? 7 : ind ? indirect[low] : direct[low];
+
+    if (!x->wide || n == 0)
+        return;
+    *x->cycles += n;
+    x->total += (uint32) n;
+    m63f09_mmu_set_total (x->c, x->total);
+}
+
 static uint32 indexed_ea (ctx_t *x, int dw)
 {
     uint8 pb = f8 (x);
@@ -701,6 +717,8 @@ static uint32 indexed_ea (ctx_t *x, int dw)
         return (base + (uint32) sext (pb & 0x1f, 5)) & x->amask;
     }
     ind = (pb & 0x10) != 0;
+    if ((pb & 0x0f) != 0x0f || ind)
+        idx_cycles (x, pb & 0x0f, ind, 0);
     switch (pb & 0x0f) {
         case 0x00: ea = base; *r = (base + 1) & x->amask; break;
         case 0x01:
@@ -740,6 +758,7 @@ static uint32 indexed_ea (ctx_t *x, int dw)
                 t_int64 v = 0;
 
                 if (sc > 4) { x->stop = TRAP_ILL (); break; }
+                idx_cycles (x, 0x0f, 0, (e & 0x40) != 0);
                 switch (e & 7) {
                     case 0: v = sg ? sext (x->c->a, 8) : x->c->a; break;
                     case 1: v = sg ? sext (x->c->b, 8) : x->c->b; break;
@@ -1839,6 +1858,7 @@ static int step_inner (m63f09_core_t *c, int *cycles)
     if (*cycles == 0)
         *cycles = row->cycles_63f09 ? row->cycles_63f09 : row->cycles_6309 ? row->cycles_6309 : 2;
     x->total = (uint32) *cycles;
+    x->cycles = cycles;
     m63f09_mmu_set_total (c, x->total);
 
     switch (d->kind) {
