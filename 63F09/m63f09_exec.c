@@ -1035,8 +1035,6 @@ static void do_rti (ctx_t *x)
     }
     priv_check (x);
     if (full) {
-        if (x->wide && (c->md & (MD_IE | MD_DZ)) == (MD_IE | MD_DZ))
-            m63f09_mmu_pf_rti (c);                      /* return from a page fault handler */
         if (x->wide)
             c->ds = (uint16) pulln (x, sp, 2);
         c->a = (uint8) pulln (x, sp, 1);
@@ -1152,7 +1150,21 @@ int m63f09_wake_pending (m63f09_core_t *c)
 
 /* A page fault: the registers come back from the copy made before the instruction, MD gets IE = DZ = 1, a full frame whose PC is the
    instruction goes on the stack and the TRAP vector is taken (ring 0).  A fault while this is being done (stack or vector not mapped)
-   takes the NMI vector, a third one resets the core (PAGEFAULT_COUNTER, PAGEFAULT_NEST and the detector of 63F09.vhd). */
+   takes the NMI vector, a third one resets the core (PAGEFAULT_COUNTER and HANDLER_ENTRY of 63F09.vhd).
+   When the second fault happens out of ring 0, S is not trusted: it is loaded from $FFFFFFBC (a vector fetch, so in ring 0),
+   the old S is pushed there and the frame follows (rescue stack, RESCUE_*_STATE). */
+static void rescue_stack (ctx_t *x)
+{
+    m63f09_core_t *c = x->c;
+    uint32 old = c->s, new_s;
+
+    x->vecmode = 1;
+    new_s = (uint32) rdn (x, 0xFFFFFFBCu, 4);
+    x->vecmode = 0;
+    c->s = new_s;
+    pushn (x, &c->s, old, 4);
+}
+
 static int deliver_pagefault (m63f09_core_t *c, const m63f09_core_t *snap, int *cycles)
 {
     ctx_t xs, *x = &xs;
@@ -1165,7 +1177,10 @@ static int deliver_pagefault (m63f09_core_t *c, const m63f09_core_t *snap, int *
         *c = *snap;
         m63f09_mmu_pf_begin (c);
         init_ctx (x, c);
+        x->user = m63f09_mmu_user (c);
         c->md = (uint8) (c->md | MD_IE | MD_DZ);
+        if (lvl != 0 && x->user)
+            rescue_stack (x);
         do_exception (x, lvl == 0 ? V_TRAP : V_NMI, 1);
         if (x->stop == STOP_PF_INT)
             continue;
@@ -2211,8 +2226,10 @@ static int step_core (m63f09_core_t *c, int *cycles)
         return stop;
     if (took == 2)
         return 0;
-    if (m63f09_mmu_active (c))
+    if (m63f09_mmu_active (c)) {
+        m63f09_mmu_pf_insn (c);
         snap = *c;                                      /* a page fault restores the registers: the instruction is replayed */
+    }
     priv_viol = 0;
     r = step_inner (c, cycles);
     if (r == STOP_PF_INT)

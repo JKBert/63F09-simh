@@ -270,7 +270,7 @@ int m63f09_mmu_xlate (const m63f09_core_t *c, uint32 la, int kind, uint32 pos, t
 int m63f09_mmu_pf_level (const m63f09_core_t *c);
 void m63f09_mmu_pf_begin (const m63f09_core_t *c);
 void m63f09_mmu_pf_done (const m63f09_core_t *c);
-void m63f09_mmu_pf_rti (const m63f09_core_t *c);
+void m63f09_mmu_pf_insn (const m63f09_core_t *c);                                  /* an instruction starts */
 int m63f09_mmu_peek (const m63f09_core_t *c, uint32 la, t_uint64 *pa);         /* for the debugger: no side effect ; 1 if not mapped */
 /* m63f09_cpu.c : the bytes at logical address la for core c, through its MMU and its state (16-bit : $FFFF:la), no side effect ;
    returns how many could be read (it stops at the first that cannot) */

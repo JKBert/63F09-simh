@@ -70,7 +70,7 @@ typedef struct {
     t_uint64 cyc;                                       /* cycles of the core before the current instruction */
     uint32   tot;                                       /* cycles of the current instruction (0 until decoded) */
     t_uint64 sw;                                        /* first cycle with FUSE = 0 */
-    int      pf_count, pf_nest;                         /* faults being delivered, handlers still running */
+    int      pf_count, pf_entry;                        /* faults counted; 2, 1: handler's first instruction not over */
     /* context engine */
     uint8    cmd_last, ctx_st, task_curv, xstatus, xcause, xbusy, xwr;
     uint16   task_cur, task_next, slot_sel, xtask;
@@ -152,34 +152,34 @@ void m63f09_mmu_advance (const m63f09_core_t *c, int cycles)
     m->tot = 0;
 }
 
-/* Page faults being delivered / handlers running (the triple-fault detector of 63F09.vhd) */
+/* Page faults raised since the last handler which executed its first instruction (triple-fault detector of 63F09.vhd) */
 int m63f09_mmu_pf_level (const m63f09_core_t *c)
 {
     const mmu_t *m = M (c);
 
-    return m->pf_count + m->pf_nest;
+    return m->pf_count;
 }
 
 void m63f09_mmu_pf_begin (const m63f09_core_t *c)
 {
     M (c)->pf_count++;
+    M (c)->pf_entry = 0;
 }
 
 void m63f09_mmu_pf_done (const m63f09_core_t *c)
 {
-    mmu_t *m = M (c);
-
-    m->pf_count = 0;
-    if (m->pf_nest < 3)
-        m->pf_nest++;
+    M (c)->pf_entry = 2;                                /* the vector is loaded: the faults stay counted */
 }
 
-void m63f09_mmu_pf_rti (const m63f09_core_t *c)
+/* Called as an instruction starts: the count is cleared when the second one after a vector does */
+void m63f09_mmu_pf_insn (const m63f09_core_t *c)
 {
     mmu_t *m = M (c);
 
-    if (m->pf_nest > 0)
-        m->pf_nest--;
+    if (m->pf_entry == 2)
+        m->pf_entry = 1;
+    else if (m->pf_entry == 1)
+        m->pf_entry = m->pf_count = 0;
 }
 
 /* Translation: returns 0 and the physical address, or 1 for a page fault (STATUS updated for a standard access).  kind: MMU_*.
@@ -732,7 +732,7 @@ REG mmu_reg[] = {
     { DRDATAD (CURRENT0, mm[0].cur, 2, "core 0: ring that translates now (CURRENT_RING)") },
     { DRDATAD (FUSEEND0, mm[0].sw, 64, "core 0: first cycle with FUSE = 0") },
     { DRDATAD (CYCLES0, mm[0].cyc, 64, "core 0: cycles executed") },
-    { DRDATAD (PFNEST0, mm[0].pf_nest, 3, "core 0: page fault handlers running") },
+    { DRDATAD (PFENTRY0, mm[0].pf_entry, 3, "core 0: first instruction of a fault handler to come") },
     { HRDATAD (CTXST0, mm[0].ctx_st, 8, "core 0: CTX_STATUS") },
     { HRDATAD (TASKCUR0, mm[0].task_cur, 16, "core 0: TASK_CUR") },
     { HRDATAD (TASKNEXT0, mm[0].task_next, 16, "core 0: TASK_NEXT") },
