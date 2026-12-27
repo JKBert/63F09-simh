@@ -263,6 +263,7 @@ int m63f09_disasm (FILE *of, t_addr addr, const uint8 *mem, int avail, uint16 ar
 #define MMU_VECTOR      4                               /* interrupt vector: ring 0 */
 int m63f09_mmu_active (const m63f09_core_t *c);
 int m63f09_mmu_user (const m63f09_core_t *c);             /* MMU enabled and ring not 0: privileged operations */
+int m63f09_mmu_user_data (const m63f09_core_t *c);
 int m63f09_mmu_fuse_active (const m63f09_core_t *c);    /* FUSE is not 0: the interrupt lines are masked */
 void m63f09_mmu_set_total (const m63f09_core_t *c, uint32 total);
 void m63f09_mmu_advance (const m63f09_core_t *c, int cycles);

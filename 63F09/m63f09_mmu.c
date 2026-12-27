@@ -133,6 +133,15 @@ int m63f09_mmu_user (const m63f09_core_t *c)
     return (m->ring & 0x80) && (m->sw <= m->cyc + 1 ? (m->ring & 3) : m->cur) != 0;
 }
 
+/* USER for what has just been read : the ring which translated the last access, where FUSE may have changed it in the
+   middle of the instruction (RTI) */
+int m63f09_mmu_user_data (const m63f09_core_t *c)
+{
+    const mmu_t *m = M (c);
+
+    return (m->ring & 0x80) && m->cur != 0;
+}
+
 int m63f09_mmu_fuse_active (const m63f09_core_t *c)
 {
     const mmu_t *m = M (c);

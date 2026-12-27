@@ -187,6 +187,65 @@ def sc_large():
              bytes([0] * 10 + [0x80, 0xBD]))]
 
 
+def rtimask_prog(fuse, before):
+    """Ring 0 masks I and F (the interrupt masks of MD are those of the reset), then returns to ring 1 by RTI, the ring changing in the
+    middle of the instruction : CC and MD are popped out of ring 0, with I = F = 0 and no mask in the frame.  The strict privilege
+    refuses to change them there : TRAP, unless ring 0 has put the masks of the frame (`before` : ENI) within the delay of FUSE."""
+    body = PRELUDE + common_maps([0, 1])
+    body += mapping(0, 0xFFFF8000, 0xFFFFF8, AM | X | R)
+    body += mapping(0, 0x00000000, 0xFFFFC5, AM | W | R) + mapping(1, 0x00000000, 0xFFFFC5, AM | W | R)
+    body += '\t\tLDX\t\t#RES\nCLRR\t\tCLR\t\t,X+\n\t\tCMPX\t#RES+16\n\t\tBNE\t\tCLRR\n'
+    # the frame, at physical $FFFC5E00, seen at $00000E00 : CC MD DS A B E F DP X Y U V PC
+    body += '\t\tLDX\t\t#$FFFC5E00\nCLRF\t\tCLR\t\t,X+\n\t\tCMPX\t#$FFFC5E20\n\t\tBNE\t\tCLRF\n'
+    body += '\t\tLDA\t\t#$80\n\t\tSTA\t\t>$FFFC5E00\n'                       # CC : E only
+    body += '\t\tLDQ\t\t#$00000031\n\t\tSTQ\t\t>$FFFC5E01\n'                 # MD : no interrupt masked
+    body += '\t\tLDQ\t\t#$FFFF0800\n\t\tSTQ\t\t>$FFFC5E1C\n'                 # PC, in the page which ring 1 maps
+    body += '\t\tLDA\t\t#$80\n\t\tSTA\t\t>RING\n\t\tORCC\t#$50\n\t\tLDS\t\t#$00000E00\n'
+    body += '\t\tLDA\t\t#%d\n\t\tSTA\t\t>FUSE\n\t\tLDA\t\t#$81\n\t\tSTA\t\t>RING\n' % fuse + before + '\t\tRTI\n'
+    body += ('\t\tORG\t\t$FFFF0800\n\t\tTFR\t\tCC,A\n\t\tSTA\t\t>RES\n\t\tLDA\t\t>RING\n\t\tSTA\t\t>RES+1\n\t\tLDA\t\t#$77\n'
+             '\t\tSTA\t\t>RES+2\nEND\t\tBRA\t\tEND\n')
+    # the handler : $BD, then the low byte of the stacked MD (bits 7-6 : cause, 00 = privilege)
+    body += ('\t\tORG\t\t$FFFF8000\n\t\tLDA\t\t#$BD\n\t\tSTA\t\t>RES+3\n\t\tLDA\t\t4,S\n\t\tSTA\t\t>RES+4\n'
+             'STOP\t\tBRA\t\tSTOP\n')
+    return body + EQUS + vect_with({0x18: '$8000'})
+
+
+@scenario('rtimask')
+def sc_rtimask():
+    return [('RTI changes masks out of ring 0 : TRAP', rtimask_prog(10, ''), bytes([0, 0, 0, 0xBD, 0x31])),
+            ('masks put by ENI within FUSE : no TRAP', rtimask_prog(11, '\t\tENI\n'), bytes([0x80, 0x81, 0x77, 0, 0]))]
+
+
+def rtiframe_prog(fuse):
+    """Ring 0 returns to ring 1 by RTI with a frame which changes the masks of the interrupts : CC and MD must be popped by
+    ring 0.  The first instruction of ring 1 reads a page of ring 0 only, which traps if the ring has changed."""
+    body = PRELUDE + common_maps([0, 1])
+    body += mapping(0, 0xFFFF8000, 0xFFFFF8, AM | X | R)
+    body += mapping(0, 0x00000000, 0xFFFFC5, AM | W | R) + mapping(1, 0x00000000, 0xFFFFC5, AM | W | R)
+    body += mapping(0, 0x00002000, 0xFFFFC6, AM | W | R)
+    body += '\t\tLDX\t\t#RES\nCLRR\t\tCLR\t\t,X+\n\t\tCMPX\t#RES+16\n\t\tBNE\t\tCLRR\n'
+    body += '\t\tLDX\t\t#$FFFC5E00\nCLRF\t\tCLR\t\t,X+\n\t\tCMPX\t#$FFFC5E20\n\t\tBNE\t\tCLRF\n'
+    body += '\t\tLDA\t\t#$80\n\t\tSTA\t\t>$FFFC5E00\n\t\tLDQ\t\t#$0000003B\n\t\tSTQ\t\t>$FFFC5E01\n'
+    body += '\t\tLDQ\t\t#$FFFF0800\n\t\tSTQ\t\t>$FFFC5E1C\n'
+    body += '\t\tLDA\t\t#$80\n\t\tSTA\t\t>RING\n\t\tORCC\t#$50\n\t\tLDS\t\t#$00000E00\n\t\tLDB\t\t#$81\n'
+    body += '\t\tLDA\t\t#%d\n\t\tSTA\t\t>FUSE\n\t\tORB\t\t#$80\n\t\tSTB\t\t>RING\n\t\tRTI\n' % fuse
+    body += '\t\tORG\t\t$FFFF0800\n\t\tLDA\t\t>$00002000\n\t\tLDA\t\t#$77\n\t\tSTA\t\t>RES+2\nEND\t\tBRA\t\tEND\n'
+    body += ('\t\tORG\t\t$FFFF8000\n\t\tLDA\t\t#$BD\n\t\tSTA\t\t>RES+3\n\t\tLDA\t\t>STATUS\n\t\tSTA\t\t>RES+4\n'
+             '\t\tLDA\t\t4,S\n\t\tSTA\t\t>RES+5\nSTOP\t\tBRA\t\tSTOP\n')
+    return body + EQUS + vect_with({0x18: '$8000'})
+
+
+@scenario('rtiframe')
+def sc_rtiframe():
+    """RTI takes one cycle and one for each byte popped : the exact bounds of FUSE for a full frame of 32 bytes"""
+    early = bytes([0, 0, 0, 0xBD, 0x00, 0x31])          # privilege : CC popped out of ring 0
+    good = bytes([0, 0, 0, 0xBD, 0x11])                 # the read of ring 1 faults
+    return [('frame FUSE = 14 : CC popped in ring 1', rtiframe_prog(14), early),
+            ('frame FUSE = 15', rtiframe_prog(15), good), ('frame FUSE = 26', rtiframe_prog(26), good),
+            ('frame FUSE = 47', rtiframe_prog(47), good),
+            ('frame FUSE = 48 : still ring 0 after RTI', rtiframe_prog(48), bytes([0, 0, 0x77, 0]))]
+
+
 def build(asm):
     tmp = tempfile.mkdtemp()
     open(os.path.join(tmp, 'p.asm'), 'w').write(asm)

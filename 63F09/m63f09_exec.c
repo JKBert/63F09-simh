@@ -1018,41 +1018,56 @@ static void priv_check (ctx_t *x)
     }
 }
 
+/* In 32 bits RTI takes one cycle for its opcode and one for each byte it pops (measured on the RTL : 33 for a full frame,
+   10 for a fast one), and FUSE may change the ring between two pops: each register is popped at its place in time. */
+static t_uint64 rti_pull (ctx_t *x, uint32 *sp, int n, int *done)
+{
+    *done += n;
+    if (x->wide) {
+        x->total = (uint32) (1 + *done);
+        *x->cycles = 1 + *done;
+        m63f09_mmu_set_total (x->c, x->total);
+    }
+    return pulln (x, sp, n);
+}
+
 /* RTI: CC, then E tells a full frame from a fast one (63F09.vhd RTI_STATE...).  In 32 bits MD comes back too. */
 static void do_rti (ctx_t *x)
 {
     m63f09_core_t *c = x->c;
     uint32 *sp = &c->s;
-    int pw = x->ptrw, full;
+    int pw = x->ptrw, full, done = 0;
 
-    c->cc = (uint8) pulln (x, sp, 1);
+    c->cc = (uint8) rti_pull (x, sp, 1, &done);
     full = (c->cc & CC_E) != 0;
     if (x->wide) {
-        uint32 m = (uint32) pulln (x, sp, 4);
+        uint32 m = (uint32) rti_pull (x, sp, 4, &done);
 
         c->md = (uint8) m;
         c->imask = m >> 8;
     }
+    if (m63f09_mmu_active (c))                          /* CC and MD are popped in the ring of this cycle */
+        x->user = m63f09_mmu_user_data (c);
     priv_check (x);
     if (full) {
         if (x->wide)
-            c->ds = (uint16) pulln (x, sp, 2);
-        c->a = (uint8) pulln (x, sp, 1);
-        c->b = (uint8) pulln (x, sp, 1);
+            c->ds = (uint16) rti_pull (x, sp, 2, &done);
+        c->a = (uint8) rti_pull (x, sp, 1, &done);
+        c->b = (uint8) rti_pull (x, sp, 1, &done);
         if (c->md & MD_NATIVE) {
-            c->e = (uint8) pulln (x, sp, 1);
-            c->f = (uint8) pulln (x, sp, 1);
+            c->e = (uint8) rti_pull (x, sp, 1, &done);
+            c->f = (uint8) rti_pull (x, sp, 1, &done);
         }
-        c->dp = (uint8) pulln (x, sp, 1);
-        c->x = (uint32) pulln (x, sp, pw);
-        c->y = (uint32) pulln (x, sp, pw);
-        c->u = (uint32) pulln (x, sp, pw);
+        c->dp = (uint8) rti_pull (x, sp, 1, &done);
+        c->x = (uint32) rti_pull (x, sp, pw, &done);
+        c->y = (uint32) rti_pull (x, sp, pw, &done);
+        c->u = (uint32) rti_pull (x, sp, pw, &done);
         if (x->wide)
-            c->v = (uint32) pulln (x, sp, 4);
+            c->v = (uint32) rti_pull (x, sp, 4, &done);
     }
     if (x->wide)
         c->md &= (uint8) ~(MD_IE | MD_DZ);              /* CLEAR_TRAP_MD, in RTI_PC_STATE: the 32-bit sequence only */
-    x->pc = (uint32) pulln (x, sp, pw) & x->amask;
+    x->pc = (uint32) rti_pull (x, sp, pw, &done) & x->amask;
 }
 
 /* Interrupt lines ------------------------------------------------------------------------------------------------- */
