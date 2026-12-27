@@ -2167,7 +2167,9 @@ static int step_inner (m63f09_core_t *c, int *cycles)
                     c->a = t;
                     break;
                 }
-                case MN_HCF: return STOP_HALT;
+                case MN_HCF:
+                    if (x->user) { priv_viol = 1; break; }   /* a program cannot stop its processor */
+                    return STOP_HALT;
                 case MN_RTS: x->pc = (uint32) pulln (x, &c->s, x->ptrw) & x->amask; break;
                 case MN_DAA: do_daa (x); break;
                 case MN_SEXW: {

@@ -246,6 +246,14 @@ def sc_rtiframe():
             ('frame FUSE = 48 : still ring 0 after RTI', rtiframe_prog(48), bytes([0, 0, 0x77, 0]))]
 
 
+@scenario('hcfring')
+def sc_hcfring():
+    """HCF out of ring 0 is a privilege TRAP : a program cannot stop its processor"""
+    prog = rtiframe_prog(26).replace('\t\tORG\t\t$FFFF0800\n\t\tLDA\t\t>$00002000\n', '\t\tORG\t\t$FFFF0800\n\t\tFCB\t\t$15\n')
+    assert 'FCB' in prog
+    return [('HCF in ring 1 : TRAP', prog, bytes([0, 0, 0, 0xBD, 0x00, 0x3B]))]
+
+
 def build(asm):
     tmp = tempfile.mkdtemp()
     open(os.path.join(tmp, 'p.asm'), 'w').write(asm)
