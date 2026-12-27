@@ -20,7 +20,7 @@
        CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
    Functional model of ~/vhdl/63F09/63F09.srcs/sources_1/imports/rtl/63F29.vhd (the comments of the architecture are the specification).
-   Four rings of 64 entries (tag = logical page bits 31-12, payload: 27 always mapped, 26 execute, 25 write, 24 read, 23-0 physical page),
+   Four rings of 64 entries (tag = logical page bits 31-12, payload: 29 page of 4 MiB, 27 always mapped, 26 execute, 25 write, 24 read, 23-0 physical page),
    registers at $FFFD0000 + $1000 x core: +0 RING (bit 7 enables the MMU, bits 1-0 the ring wanted), +1 FUSE, +2 STATUS, +3 MAXRING,
    +4..+7 TAG_STAGING, +8 number of entries, $100.. the tags as a flat 5-bytes-per-2-entries stream, $600.. the ages (LRU), $800.. the payloads
    (the last byte of an entry commits it, in the entry the hardware chooses: the one holding the same tag, else a free one, else the oldest
@@ -54,6 +54,7 @@
 #include "m63f09_defs.h"
 
 #define NENT        64
+#define PAY_LARGE (1u << 29)                            /* payload: a page of 4 MiB */
 #define NRING       4
 #define MMU_BASE    0xFFFFD0000ULL
 #define MMU_STRIDE  0x1000ULL
@@ -182,6 +183,22 @@ void m63f09_mmu_pf_insn (const m63f09_core_t *c)
         m->pf_entry = m->pf_count = 0;
 }
 
+/* An entry and a 20-bit logical page.  Bit 29 of the payload: a page of 4 MiB, the bits 21-12 of the address are not compared and
+   are those of the physical address (an entry of 4 KiB and one of 4 MiB over the same address: a double hit, as in the core). */
+static int tag_match (uint32 bank, uint32 p, uint32 tag)
+{
+    return ((bank ^ tag) >> 10) == 0 && ((p & PAY_LARGE) != 0 || bank == tag);
+}
+
+static t_uint64 phys (uint32 p, uint32 la)
+{
+    uint32 ppn = p & 0xFFFFFF;
+
+    if (p & PAY_LARGE)
+        ppn = (ppn & 0xFFFC00) | ((la >> 12) & 0x3FF);
+    return ((t_uint64) ppn << 12) | (la & 0xFFF);
+}
+
 /* Translation: returns 0 and the physical address, or 1 for a page fault (STATUS updated for a standard access).  kind: MMU_*.
    pos: the cycle of the instruction in which the access happens (1 = the first). */
 int m63f09_mmu_xlate (const m63f09_core_t *c, uint32 la, int kind, uint32 pos, t_uint64 *pa)
@@ -199,7 +216,7 @@ int m63f09_mmu_xlate (const m63f09_core_t *c, uint32 la, int kind, uint32 pos, t
         m->ring &= (uint8) ~3;                          /* VEC_ENTRY: ring 0 */
         m->cur = 0;
         for (i = 0; i < NENT; i++)
-            if (m->bank[0][i] == tag) {
+            if (tag_match (m->bank[0][i], m->pay[0][i], tag)) {
                 hits++;
                 if (idx < 0)
                     idx = i;
@@ -207,7 +224,7 @@ int m63f09_mmu_xlate (const m63f09_core_t *c, uint32 la, int kind, uint32 pos, t
         if (hits != 1)
             return 1;                                   /* not mapped (or several entries): PAGEFAULT_n, STATUS untouched */
         p = m->pay[0][idx];
-        *pa = (p & (1u << 24)) ? (((t_uint64) (p & 0xFFFFFF) << 12) | (la & 0xFFF)) : 0xFFFFFFFFFULL;   /* not readable: poison address */
+        *pa = (p & (1u << 24)) ? phys (p, la) : 0xFFFFFFFFFULL;   /* not readable: poison address */
         return 0;
     }
     latch (m, t);
@@ -216,7 +233,7 @@ int m63f09_mmu_xlate (const m63f09_core_t *c, uint32 la, int kind, uint32 pos, t
         return 0;
     }
     for (i = 0; i < NENT; i++)
-        if (m->bank[m->cur][i] == tag && (m->pay[m->cur][i] & (3u << 24))) {
+        if (tag_match (m->bank[m->cur][i], m->pay[m->cur][i], tag) && (m->pay[m->cur][i] & (3u << 24))) {
             hits++;
             if (idx < 0)
                 idx = i;
@@ -244,7 +261,7 @@ int m63f09_mmu_xlate (const m63f09_core_t *c, uint32 la, int kind, uint32 pos, t
                     else if (m->lru[m->cur][k] != 0xFF)
                         m->lru[m->cur][k]++;
             }
-            *pa = ((t_uint64) (p & 0xFFFFFF) << 12) | (la & 0xFFF);
+            *pa = phys (p, la);
             return 0;
         }
     }
@@ -268,8 +285,8 @@ int m63f09_mmu_peek (const m63f09_core_t *c, uint32 la, t_uint64 *pa)
     cur = m->sw <= m->cyc ? (m->ring & 3) : m->cur;
     for (i = 0; i < NENT; i++) {
         p = m->pay[cur][i];
-        if (m->bank[cur][i] == tag && (p & ((1u << 24) | (1u << 26)))) {
-            *pa = ((t_uint64) (p & 0xFFFFFF) << 12) | (la & 0xFFF);
+        if (tag_match (m->bank[cur][i], p, tag) && (p & ((1u << 24) | (1u << 26)))) {
+            *pa = phys (p, la);
             return 0;
         }
     }
@@ -556,6 +573,7 @@ static int mmu_rd (void *ctx, uint32 off, uint8 *val)
     else if (off == 12) *val = NENT;
     else if (off >= 0x20 && off < 0x38) engine_rd (m, off, val);
     else if (!legacy) *val = 0xFF;                      /* not decoded (the PAYLOAD registers too) */
+    else if (m->cur > (m->maxring & 3) && (off >= 0x600 || (off >= 256 && off < 256 + 10 * NENT))) *val = 0xFF;
     else if ((off >> 9) == 3) {                         /* $600-$7FF: ages, A(8:7) ring, A(6:0) entry */
         if ((off & 0x7F) < NENT)
             *val = m->lru[(off >> 7) & 3][off & 0x7F];

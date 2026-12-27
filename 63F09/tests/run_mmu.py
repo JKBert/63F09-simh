@@ -158,6 +158,35 @@ def sc_pf():
                                                                        0x00, 0x00, 0x70, 0x00, 0x40]))]
 
 
+def large_prog(last, extra=''):
+    """A page of 4 MiB (bit 29 of the payload) at $00400000 on the start of the external memory : marks written
+    with the MMU off, read back all over the page ; then `last`, which must fault."""
+    body = PRELUDE
+    for at, v in ((0x000000, 0x11), (0x001FFF, 0x33), (0x200000, 0x44), (0x3FFFFF, 0x55)):
+        body += '\t\tLDA\t\t#$%02X\n\t\tSTA\t\t>$%08X\n' % (v, at)
+    body += '\t\tLDX\t\t#RES\nCLRR\tCLR\t\t,X+\n\t\tCMPX\t#RES+16\n\t\tBNE\t\tCLRR\n'
+    body += common_maps([0]) + mapping(0, 0xFFFF8000, 0xFFFFF8, AM | X | R) + mapping(0, 0x00400000, 0xF00000, 32 | AM | W | R) + extra
+    body += '\t\tLDA\t\t#$80\n\t\tSTA\t\t>RING\n' + last + 'END\t\tBRA\t\tEND\n'
+    body += ('\t\tORG\t\t$FFFF8000\n\t\tLDA\t\t>STATUS\n\t\tSTA\t\t>RES+10\n\t\tLDQ\t\t>FADDR\n\t\tSTQ\t\t>RES+12\n'
+             '\t\tLDA\t\t#$BD\n\t\tSTA\t\t>RES+11\nSTOP\tBRA\t\tSTOP\n')
+    return body + EQUS + vect_with({0x18: '$8000'})
+
+
+@scenario('large')
+def sc_large():
+    data = ''.join('\t\tLDA\t\t>$%08X\n\t\tSTA\t\t>RES+%d\n' % (0x400000 + at, i)
+                   for i, at in enumerate((0x000000, 0x001FFF, 0x200000, 0x3FFFFF)))
+    data += '\t\tLDA\t\t#$A5\n\t\tSTA\t\t>$0042ABCD\n\t\tCLRA\n\t\tLDA\t\t>$0042ABCD\n\t\tSTA\t\t>RES+4\n'
+    data += '\t\tLDA\t\t>$00800000\n'                                 # past the end : not mapped
+    past = bytes([0x11, 0x33, 0x44, 0x55, 0xA5, 0, 0, 0, 0, 0, 0x01, 0xBD, 0x00, 0x80, 0x00, 0x00])
+    return [('4 MiB page : data, then past its end', large_prog(data), past),
+            ('4 MiB page : no execute right', large_prog('\t\tJSR\t\t>$00401000\n'),
+             bytes([0] * 10 + [0x02, 0xBD, 0x00, 0x40, 0x10, 0x00])),
+            ('4 KiB entry inside the 4 MiB page', large_prog('\t\tLDA\t\t>$00405000\n',
+                                                             mapping(0, 0x00405000, 0xF00005, AM | R)),
+             bytes([0] * 10 + [0x80, 0xBD]))]
+
+
 def build(asm):
     tmp = tempfile.mkdtemp()
     open(os.path.join(tmp, 'p.asm'), 'w').write(asm)
@@ -171,7 +200,7 @@ def build(asm):
 
 def run_simh(tmp, elf):
     out = os.path.join(tmp, 'simh.bin')
-    open(os.path.join(tmp, 's.ini'), 'w').write('set cpu extbase=F00000000\nset cpu extmem=1\nload %s\nreset\ngo\ndump %s %X-%X\n' % (elf, out, RESULT, RESULT + NRES - 1))
+    open(os.path.join(tmp, 's.ini'), 'w').write('set cpu extbase=F00000000\nset cpu extmem=8\nload %s\nreset\ngo\ndump %s %X-%X\n' % (elf, out, RESULT, RESULT + NRES - 1))
     subprocess.run([SIM, os.path.join(tmp, 's.ini')], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=120)
     return open(out, 'rb').read() if os.path.exists(out) else None
 
