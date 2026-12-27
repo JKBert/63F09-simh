@@ -32,6 +32,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "m63f09_defs.h"
+#include "sim_timer.h"
 
 m63f09_core_t m63f09_cores[M63_MAXCORES];
 
@@ -749,6 +750,9 @@ MTAB cpu_mod[] = {
       "SEED=n : seed of INTERLEAVE=RANDOM (taken again at each reset)" },
     { MTAB_XTD | MTAB_VDV | MTAB_NMO | MTAB_SHP, 0, "HISTORY", "HISTORY[=n]", &cpu_set_hist, &cpu_show_hist, NULL,
       "SET : keep the last n instructions (0 : off ; without n : clear) ; SHOW [=n] : the last n" },
+    { MTAB_XTD | MTAB_VDV, 0, "IDLE", "IDLE", &sim_set_idle, &sim_show_idle, NULL,
+      "While every core waits (CWAI, SYNC), sleep : the simulated time then does not go faster than the real one" },
+    { MTAB_XTD | MTAB_VDV, 0, NULL, "NOIDLE", &sim_clr_idle, NULL, NULL, "Run the waits as fast as possible (default)" },
     { MTAB_XTD | MTAB_VDV | MTAB_NMO | MTAB_SHP, 0, "DISASM", "DISASM={AUTO|6809|6309|63F09|63F09HF}", &cpu_set_disasm,
       &cpu_show_disasm, NULL, "CPU state used by examine -m (AUTO: the one of MD)" },
     { 0 }
@@ -770,6 +774,26 @@ DEVICE cpu_dev = {
    itself (bra *, how the test programs end) when every started core spins or waits, and on CWAI/SYNC when no core can ever be woken. */
 
 static t_uint64 sys_now;                                /* time of the system: the cycle count of the core that is the most behind */
+
+/* SET CPU IDLE : the host sleeps as long as the cycles which pass while no core can run.  They are counted by milliseconds of the
+   simulated clock, so that many short waits add up.  Without a calibrated timer of SIMH, sim_idle cannot be used.  Returns the
+   cycles to let pass : no more than one millisecond at a time, the console stays answered. */
+static int idle_wait (int cycles)
+{
+    static t_uint64 owed;
+    t_uint64 ms = m63f09_cpu_hz / 1000;
+
+    if (ms == 0)
+        return cycles;
+    if ((t_uint64) cycles > ms)
+        cycles = (int) ms;
+    owed += (t_uint64) cycles;
+    while (owed >= ms) {
+        sim_os_ms_sleep (1);
+        owed -= ms;
+    }
+    return cycles;
+}
 
 static int runnable (m63f09_core_t *c)
 {
@@ -928,6 +952,8 @@ t_stat sim_instr (void)
                 if (steps == 0)
                     reason = SCPE_STEP;
             }
+            else if (sim_idle_enab)
+                cycles = idle_wait (cycles);
             sys_now += (t_uint64) cycles;
             sim_interval -= cycles;
             continue;
