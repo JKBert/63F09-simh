@@ -2052,8 +2052,10 @@ static int step_inner (m63f09_core_t *c, int *cycles)
                     break;
                 case MN_RTI: do_rti (x); break;
                 case MN_CWAI: {
-                    uint32 m = (uint32) fn (x, x->wide ? 4 : 1);
+                    uint32 m;
 
+                    if (x->user) { priv_viol = 1; break; }   /* as SYNC : PC is after the opcode */
+                    m = (uint32) fn (x, x->wide ? 4 : 1);
                     c->cc &= (uint8) m;
                     if (x->wide)
                         c->imask = m >> 8;              /* the mask word is loaded, not and-ed (LOAD_INTERRUPT_MASK_MD) */
@@ -2062,7 +2064,10 @@ static int step_inner (m63f09_core_t *c, int *cycles)
                     c->wait = WAIT_CWAI;
                     break;
                 }
-                case MN_SYNC: c->wait = WAIT_SYNC; break;
+                case MN_SYNC:
+                    if (x->user) { priv_viol = 1; break; }   /* a program waits by a call to the system */
+                    c->wait = WAIT_SYNC;
+                    break;
                 case MN_BITMD: {
                     uint8 m = (uint8) (f8 (x) & 0xC0), r = c->md & m;
 

@@ -254,6 +254,18 @@ def sc_hcfring():
     return [('HCF in ring 1 : TRAP', prog, bytes([0, 0, 0, 0xBD, 0x00, 0x3B]))]
 
 
+@scenario('waitring')
+def sc_waitring():
+    """SYNC and CWAI out of ring 0 are a privilege TRAP : a program waits by a call to the system"""
+    out = []
+    for name, op in (('SYNC', '$13'), ('CWAI', '$3C,$FF,$FF,$FF,$FF')):
+        prog = rtiframe_prog(26).replace('\t\tORG\t\t$FFFF0800\n\t\tLDA\t\t>$00002000\n',
+                                         '\t\tORG\t\t$FFFF0800\n\t\tFCB\t\t%s\n' % op)
+        assert 'FCB' in prog
+        out.append((name + ' in ring 1 : TRAP', prog, bytes([0, 0, 0, 0xBD, 0x00, 0x3B])))
+    return out
+
+
 def build(asm):
     tmp = tempfile.mkdtemp()
     open(os.path.join(tmp, 'p.asm'), 'w').write(asm)
