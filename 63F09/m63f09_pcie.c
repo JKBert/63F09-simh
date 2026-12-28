@@ -94,7 +94,7 @@ static uint32 irq_bits (void)
 
 static void pcie_irq (void)
 {
-    m63f09_comp_irq (5, irq_bits () != 0);
+    m63f09_comp_irq (2, irq_bits () != 0);
 }
 
 /* ---------------------------------------------------------------- what the card sends */
@@ -471,7 +471,7 @@ static void pcie_hw_reset (void)
     put_le32 (root_cfg + 0x08, 0x06040000);             /* PCI bridge */
     root_cfg[0x0E] = 1;
     card_reset ();
-    m63f09_comp_irq (5, 0);
+    m63f09_comp_irq (2, 0);
 }
 
 static const m63f09_comp_slot_t pcie_slot = { pcie_rd, pcie_wr, pcie_hw_reset, 0 };

@@ -32,7 +32,7 @@
 #include "m63f09_defs.h"
 
 #define PQ_ID           0x50513637u
-#define PQ_IRQ          8                               /* source of the interrupt of the companion */
+#define PQ_SLOT         9                               /* its interrupt : the bit of its slot */
 #define PQ_LINE         64
 #define ST_BUSY         0x01u
 #define ST_DONE         0x02u
@@ -51,7 +51,7 @@ UNIT pq_unit;
 
 static void pq_irq (void)
 {
-    m63f09_comp_irq (PQ_IRQ, (pq.status & ST_DONE) && pq.irq_en);
+    m63f09_comp_irq (PQ_SLOT, (pq.status & ST_DONE) && pq.irq_en);
 }
 
 static uint8 gf_mul (uint8 c, uint8 d)

@@ -86,7 +86,7 @@ def program():
     for i in range(4):
         body += keep('DMA write, word %d' % i, MEM + 4 * i, 0x10203040 + 0x01010101 * i)
     body += keep('MSI pending', REG + 8 * 48, 1 << 5) + keep('MSI data', REG + 8 * 53, 5) + keep('interrupts', REG + 8 * 60, 1)
-    body += keep('slot 15, sources', 0xFFFC5000 + 48, 1 << 5)
+    body += keep('slot 15, sources', 0xFFFC5000 + 48, 1 << 2)
     body += reg(48, 1 << 5) + keep('MSI cleared', REG + 8 * 60, 0)
     # DMA read by the card of what the processor wrote
     body += wr(MEM + 0x100, 0x55AA1234) + wr(BAR0 + 0xF10, 0x2100) + wr(BAR0 + 0xF18, 1) + wr(BAR0 + 0xF24, 1) + wait()

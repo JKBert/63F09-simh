@@ -112,7 +112,7 @@ static t_uint64 sectors (int p)
 
 static void sata_irq (int p)
 {
-    m63f09_comp_irq (p, (port[p].irq_st & port[p].irq_en) != 0);
+    m63f09_comp_irq (p ? 3 + p : 0, (port[p].irq_st & port[p].irq_en) != 0);
 }
 
 static void event (int p, uint32 bits)
@@ -853,7 +853,7 @@ static void port_reset (int p)
     s->ring = 0x00012000;
     s->tmo = 0x0000781E;
     s->link = attached (p) || optical (p);
-    m63f09_comp_irq (p, 0);
+    m63f09_comp_irq (p ? 3 + p : 0, 0);
 }
 
 #define PORT_OPS(p) \

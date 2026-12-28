@@ -813,7 +813,7 @@ static void run_async (void)
 
 static void usb_irq (void)
 {
-    m63f09_comp_irq (7, (u.sts & u.intr) != 0);
+    m63f09_comp_irq (8, (u.sts & u.intr) != 0);
 }
 
 static void usb_sched (void)

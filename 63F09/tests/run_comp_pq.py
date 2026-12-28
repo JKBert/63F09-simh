@@ -121,9 +121,9 @@ m = open(dump, 'rb').read()
 res = open(res, 'rb').read()
 v = [int.from_bytes(res[4 * i:4 * i + 4], 'big') for i in range(nres)]
 for (label, want), got in zip((('ID', 0x50513637), ('STATUS at reset', 0), ('source 3', SRC[3] // 64), ('no interrupt yet', 0),
-                               ('done, P and Q not zero', 0x0E), ('interrupt : bit 8', 0x100), ('interrupt cleared', 0),
+                               ('done, P and Q not zero', 0x0E), ('interrupt : bit 9', 0x200), ('interrupt cleared', 0),
                                ('check : parities consistent', 0x02), ('rebuild done', 0x06), ('no source : refused', 0x12),
-                               ('busy', 0x01), ('NSRC kept while busy', 16), ('aborted', 0x22), ('interrupt of the abort', 0x100)), v):
+                               ('busy', 0x01), ('NSRC kept while busy', 16), ('aborted', 0x22), ('interrupt of the abort', 0x200)), v):
     check(label, got, want)
 check('number of results', nres, 14)
 check('P', m[DP:DP + SIZE], combine([1] * N, DATA))

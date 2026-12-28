@@ -102,19 +102,20 @@ void m63f09_comp_slot (int slot, const m63f09_comp_slot_t *ops)
     comp_slot[slot] = ops;
 }
 
-void m63f09_comp_irq (int source, int level)
+/* register 6 of slot 15 : the bit n is the block of the slot n */
+void m63f09_comp_irq (int slot, int level)
 {
     if (level)
-        comp.irq |= 1u << source;
+        comp.irq |= 1u << slot;
     else
-        comp.irq &= ~(1u << source);
+        comp.irq &= ~(1u << slot);
     m63f09_irq (M63_LINE_IRQ, comp.irq != 0);
 }
 
-/* the level of the IOMMU : bit 9 of the sources */
+/* the level of the IOMMU, slot 10 */
 static void comp_irq_iommu (int level)
 {
-    m63f09_comp_irq (9, level);
+    m63f09_comp_irq (10, level);
 }
 
 /* Slot 15 : the map */

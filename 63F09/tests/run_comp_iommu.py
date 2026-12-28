@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """run_comp_iommu.py [-v] : the IOMMU 63F68 (slot 10 of the companion), with the parity engine as the DMA master (client 5) :
 everything closed after a reset, the rights to read and to write, the bounds by pages, the bounds of an open window which do not
-change, the window of another client, the note of the first refusal, its count and its interrupt (bit 9 of the sources).
+change, the window of another client, the note of the first refusal, its count and its interrupt (bit 10 of the sources, its slot).
 
   Copyright (C) 2026 Dr. BERTRAND Joël, Claude
 """
@@ -169,8 +169,8 @@ for name, (first, count) in {'reset': (refusal(0, 1), N * LINES + 2 * LINES), 'n
     if first is not None:
         check(name + ' : first refusal', v[name + ' : first refusal'], first)
     check(name + ' : count of lines', v[name + ' : count'], count)
-    check(name + ' : interrupt, bit 9', v[name + ' : sources'] & 0x200, 0 if first is None else 0x200)
-    check(name + ' : flag cleared', (v[name + ' : flag cleared'], v[name + ' : sources cleared'] & 0x200), (0, 0))
+    check(name + ' : interrupt, bit 10', v[name + ' : sources'] & 0x400, 0 if first is None else 0x400)
+    check(name + ' : flag cleared', (v[name + ' : flag cleared'], v[name + ' : sources cleared'] & 0x400), (0, 0))
 check('open window : the first page stays', v['first page of an open window'], 1)
 check('open window : the last page and the rights stay', v['last page of an open window'], 1 | OPEN | READ)
 check('a window closes', v['closed'] & OPEN, 0)

@@ -150,7 +150,7 @@ uint8 *m63f09_gfx_ptr (t_addr off)
 
 static void gfx_irq (void)
 {
-    m63f09_comp_irq (6, g.irq_pend && (g.ctrl & CTRL_IRQ_EN));
+    m63f09_comp_irq (1, g.irq_pend && (g.ctrl & CTRL_IRQ_EN));
 }
 
 /* 2D engine : the byte address of a pixel of the rectangle whose first beat is base, pitch in beats */

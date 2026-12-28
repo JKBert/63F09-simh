@@ -102,7 +102,7 @@ static void geth_irq (void)
 {
     uint32 p = g.irq_st & g.irq_en;
 
-    m63f09_comp_irq (4, (p & (IRQ_DROP | IRQ_LINK | IRQ_MDIO)) || ((p & (IRQ_TX | IRQ_RX)) && ((g.coal & 0xFF) <= 1 || g.coal_rdy)));
+    m63f09_comp_irq (3, (p & (IRQ_DROP | IRQ_LINK | IRQ_MDIO)) || ((p & (IRQ_TX | IRQ_RX)) && ((g.coal & 0xFF) <= 1 || g.coal_rdy)));
 }
 
 static void event (uint32 bit)
@@ -769,7 +769,7 @@ static void geth_hw_reset (void)
     g.pth = 0x02000600;
     phy_reset ();
     g.link = (attached || loop) ? 0x0D : 0;
-    m63f09_comp_irq (4, 0);
+    m63f09_comp_irq (3, 0);
 }
 
 static const m63f09_comp_slot_t geth_slot = { geth_rd, geth_wr, geth_hw_reset, 0 };
