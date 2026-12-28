@@ -1258,6 +1258,29 @@ static int service_interrupts (m63f09_core_t *c, int *cycles, int *stop)
     return 0;
 }
 
+/* TFM is resumable (63F09.vhd, SAVE_REG_BANK_NO_PC) : at the start of each byte the copy restored by a page fault takes the
+   registers, not the PC, which stays on the instruction.  After the fault the copy goes on with the byte which failed : starting
+   over would corrupt an overlapping copy and read a device twice. */
+static void tfm_checkpoint (m63f09_core_t *c)
+{
+    m63f09_core_t *snap = (m63f09_core_t *) c->pf_snap;
+
+    if (snap == NULL)
+        return;
+    snap->a = c->a;
+    snap->b = c->b;
+    snap->e = c->e;
+    snap->f = c->f;
+    snap->cc = c->cc;
+    snap->dp = c->dp;
+    snap->ds = c->ds;
+    snap->u = c->u;
+    snap->s = c->s;
+    snap->x = c->x;
+    snap->y = c->y;
+    snap->v = c->v;
+}
+
 /* TFM r0,r1 copies W bytes; W ends at 0.  The registers move as the variant says (+ or - or none). */
 static void do_tfm (ctx_t *x, int mn)
 {
@@ -1272,6 +1295,8 @@ static void do_tfm (ctx_t *x, int mn)
     }
     while ((getreg (x, R_W) & 0xFFFF) != 0 && !x->stop) {
         t_uint64 s = getreg (x, r0), d = getreg (x, r1);
+
+        tfm_checkpoint (x->c);
 
 #if M63_RTL_TFM_LOADS_CC
         /* BLOCK_TRANSFER_STATE computes W - 1 on 32 bits with CC_CTRL <= LOAD_CC at every iteration: N, Z, V and C take the flags of
@@ -2248,9 +2273,11 @@ static int step_core (m63f09_core_t *c, int *cycles)
         return stop;
     if (took == 2)
         return 0;
+    c->pf_snap = NULL;
     if (m63f09_mmu_active (c)) {
         m63f09_mmu_pf_insn (c);
         snap = *c;                                      /* a page fault restores the registers: the instruction is replayed */
+        c->pf_snap = &snap;                             /* TFM moves it on as it goes */
     }
     priv_viol = 0;
     r = step_inner (c, cycles);

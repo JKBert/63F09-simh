@@ -108,6 +108,7 @@ typedef struct {
     uint8  id;                                          /* its number (set at the reset ; c - m63f09_cores costs a division) */
     uint8  whit;                                        /* a watchpoint was hit by the instruction : 'R' or 'W' (0 : none) */
     uint32 waddr;                                       /* its address (the form of a breakpoint address) */
+    void   *pf_snap;                                    /* the copy a page fault of this instruction restores (NULL : MMU off) */
 } m63f09_core_t;
 
 extern m63f09_core_t m63f09_cores[M63_MAXCORES];

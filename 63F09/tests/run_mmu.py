@@ -13,7 +13,7 @@ are compared.  The tables are filled with the MMU off, from ring 0 ; RING = $81 
 import os, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SIM = os.path.join(HERE, '..', '..', 'BIN', 'm63f09')
+SIM = os.environ.get('M63F09_SIM') or os.path.join(HERE, '..', '..', 'BIN', 'm63f09')
 RTL = os.environ.get('SOC63F09') or os.path.expanduser('~/cvs/gcc/github/63F09-emulator/build/soc63f09')
 A09 = os.path.expanduser('~/cvs/gcc/binutils-gdb/test/a09_reference/a09')
 CONV = os.path.join(HERE, '..', 'tools', 's09_to_elf.py')
@@ -156,6 +156,36 @@ def sc_pf():
     return [('page faults replayed after the handler', pf_prog(), bytes([0x01, 0x04, 0x02, 0xF1, 0x00, 0xEE, 0xEE, 0x5A,
                                                                        0x00, 0x00, 0x50, 0x00, 0x00, 0x00, 0x60, 0x00,
                                                                        0x00, 0x00, 0x70, 0x00, 0x40]))]
+
+
+def tfmpf_prog(back):
+    """An overlapping TFM of 16 bytes which meets an unmapped page after 7 : the handler maps it and returns, and the copy goes on
+    with the byte which failed (starting it over would shift what is already copied a second time).  The bytes $5FF0..$600F hold
+    0..31 ; forward, $5FF9.. goes down to $5FF8 with $00006000 unmapped ; backward, ..$6006 goes up to $6007 with $00005000 unmapped."""
+    late, early, frame = (0x5000, 0x6000, 0xFFFFC6) if back else (0x6000, 0x5000, 0xFFFFC7)
+    body = PRELUDE + common_maps([0])
+    body += mapping(0, 0xFFFF8000, 0xFFFFF8, AM | X | R)
+    body += mapping(0, early, 0xFFFFC7 if back else 0xFFFFC6, AM | W | R)
+    body += '\t\tLDX\t\t#$FFFC6FF0\n\t\tCLRA\nFILL\t\tSTA\t\t,X+\n\t\tINCA\n\t\tCMPA\t#32\n\t\tBNE\t\tFILL\n'
+    body += '\t\tCLR\t\t>RES+16\n\t\tCLR\t\t>RES+17\n\t\tCLR\t\t>RES+18\n\t\tCLR\t\t>RES+19\n'
+    body += '\t\tLDA\t\t#$80\n\t\tSTA\t\t>RING\n'
+    body += '\t\tLDX\t\t#$%08X\n\t\tLDY\t\t#$%08X\n\t\tLDW\t\t#16\n' % ((0x6006, 0x6007) if back else (0x5FF9, 0x5FF8))
+    body += '\t\tTFM\t\t%s\n' % ('X-,Y-' if back else 'X+,Y+')
+    body += '\t\tSTX\t\t>RES+20\n\t\tSTY\t\t>RES+24\n\t\tSTW\t\t>RES+28\n\t\tCLR\t\t>RES+30\n\t\tCLR\t\t>RES+31\n'
+    body += '\t\tLDX\t\t#$00005FF8\n\t\tLDY\t\t#RES\nOUT\t\tLDA\t\t,X+\n\t\tSTA\t\t,Y+\n\t\tCMPY\t#RES+16\n\t\tBNE\t\tOUT\n'
+    body += 'END\t\tBRA\t\tEND\n'
+    body += ('\t\tORG\t\t$FFFF8000\n\t\tINC\t\t>RES+16\n\t\tLDQ\t\t#$%08X\n\t\tSTQ\t\t>TAG_STAGING\n'
+             '\t\tLDQ\t\t#$%08X\n\t\tSTQ\t\t>IND_RING0\n\t\tRTI\n') % (late, ((AM | W | R) << 24) | frame)
+    return body + EQUS + vect_with({0x18: '$8000'})
+
+
+@scenario('tfmpf')
+def sc_tfmpf():
+    out = []
+    for name, back, first, x, y in (('forward', False, 9, 0x6009, 0x6008), ('backward', True, 7, 0x5FF6, 0x5FF7)):
+        want = bytes(range(first, first + 16)) + bytes([1, 0, 0, 0]) + x.to_bytes(4, 'big') + y.to_bytes(4, 'big') + bytes(4)
+        out.append(('TFM %s resumed after a page fault' % name, tfmpf_prog(back), want))
+    return out
 
 
 def large_prog(last, extra=''):
