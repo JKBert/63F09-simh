@@ -41,7 +41,7 @@ def combine(coefs, blocks):
 
 
 def reg(r, v):
-    return '\t\tLDQ\t\t#$%s\n\t\tSTQ\t\t>PQ+%d\n' % (v.to_bytes(4, 'little').hex().upper(), 8 * r)
+    return '\t\tLDQ\t\t#$%s\n\t\tSTQ\t\t>PQ+%d\n' % (v.to_bytes(4, 'big').hex().upper(), 8 * r)
 
 
 def program():
@@ -71,7 +71,7 @@ def program():
 
     def wait():
         lab[0] += 1
-        return 'W%d\t\tLDA\t\t>PQ+16\n\t\tBITA\t#$02\n\t\tBEQ\t\tW%d\n' % (lab[0], lab[0])
+        return 'W%d\t\tLDA\t\t>PQ+19\n\t\tBITA\t#$02\n\t\tBEQ\t\tW%d\n' % (lab[0], lab[0])
 
     def sources(addrs, coefs):
         return reg(4, len(addrs)) + ''.join(reg(16 + i, a // 64) + reg(32 + i, c) for i, (a, c) in enumerate(zip(addrs, coefs)))
@@ -119,7 +119,7 @@ def check(label, got, want):
 
 m = open(dump, 'rb').read()
 res = open(res, 'rb').read()
-v = [int.from_bytes(res[4 * i:4 * i + 4], 'little') for i in range(nres)]
+v = [int.from_bytes(res[4 * i:4 * i + 4], 'big') for i in range(nres)]
 for (label, want), got in zip((('ID', 0x50513637), ('STATUS at reset', 0), ('source 3', SRC[3] // 64), ('no interrupt yet', 0),
                                ('done, P and Q not zero', 0x0E), ('interrupt : bit 8', 0x100), ('interrupt cleared', 0),
                                ('check : parities consistent', 0x02), ('rebuild done', 0x06), ('no source : refused', 0x12),

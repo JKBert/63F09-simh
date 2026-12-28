@@ -391,8 +391,14 @@ int m63f09_comp_rd (t_addr pa, uint8 *val)
         v = 0;
     else if (s)
         v = s->rd (reg, hi);
-    *val = (uint8) (v >> (8 * (pa & 3)));
+    *val = (uint8) (v >> (8 * (3 - (pa & 3))));         /* big endian, as the processor sees them */
     return 0;
+}
+
+/* the bytes are gathered by their address, the lowest first ; the registers are big endian */
+static uint32 comp_swap (uint32 v)
+{
+    return (v << 24) | ((v & 0xFF00u) << 8) | ((v >> 8) & 0xFF00u) | (v >> 24);
 }
 
 int m63f09_comp_wr (t_addr pa, uint8 val)
@@ -422,7 +428,7 @@ int m63f09_comp_wr (t_addr pa, uint8 val)
         comp.have[slot] = 0;
         s = comp_slot[slot];
         if (s && s->wr && (!hi || s->has_hi))
-            s->wr (tag >> 1, hi, comp.data[slot]);
+            s->wr (tag >> 1, hi, comp_swap (comp.data[slot]));
     }
     return 0;
 }

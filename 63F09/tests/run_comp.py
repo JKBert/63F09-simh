@@ -45,14 +45,14 @@ def program():
     body += byte('LSTAT')                                       # 00 : in reset
     body += '\t\tLDA\t\t#$02\n\t\tSTA\t\t>LCTRL\n' + byte('LSTAT') + byte('LCTRL')     # released
     body += '\t\tLDA\t\t#$03\n\t\tSTA\t\t>LCTRL\n' + byte('LCTRL')                     # LINK_EN
-    body += long('SLOT15') + long('SLOT15+8')                   # identification, size (byte of lowest address = bits 7-0)
+    body += long('SLOT15') + long('SLOT15+8')                   # identification, size (byte of lowest address = bits 31-24)
     body += long('SLOT0')                                       # an empty slot
     body += store('MEM+$10', 0x12345678) + long('MEM+$10')
     body += store('OUT', 0xCAFEF00D) + long('OUT')              # out of the memory : lost, reads $FF
     body += long('SLOT15+16') + long('SLOT15+24') + long('SLOT15+40')   # flag, address, count
-    body += '\t\tLDA\t\t#1\n\t\tSTA\t\t>SLOT15+16\n' + byte('SLOT15+16')  # one byte : not yet written
-    body += '\t\tCLRA\n\t\tSTA\t\t>SLOT15+17\n\t\tSTA\t\t>SLOT15+18\n' + byte('SLOT15+16')
-    body += '\t\tSTA\t\t>SLOT15+19\n' + byte('SLOT15+16') + long('SLOT15+40')          # the fourth byte : written
+    body += '\t\tCLRA\n\t\tSTA\t\t>SLOT15+16\n' + byte('SLOT15+19')   # one byte : not yet written
+    body += '\t\tSTA\t\t>SLOT15+17\n\t\tSTA\t\t>SLOT15+18\n' + byte('SLOT15+19')
+    body += '\t\tLDA\t\t#1\n\t\tSTA\t\t>SLOT15+19\n' + byte('SLOT15+19') + long('SLOT15+40')          # the fourth byte : written
     body += '\t\tCLR\t\t>LCTRL\n\t\tLDA\t\t#$03\n\t\tSTA\t\t>LCTRL\n'
     body += long('MEM+$10')                                     # the memory keeps its content in the model
     body += '\t\tLDA\t\t#$5A\n\t\tSTA\t\t>RES+%d\nEND\t\tBRA\t\tEND\n' % res[0]
@@ -61,12 +61,12 @@ def program():
     return body + M.EQUS + equ + M.VECT
 
 
-def le(v):
-    return v.to_bytes(4, 'little')
+def be(v):
+    return v.to_bytes(4, 'big')
 
 
-WANT = (bytes([0x00, 0x03, 0x02, 0x03]) + le(0x63F71001) + le(16) + le(0xFFFFFFFF) + bytes.fromhex('12345678')
-        + b'\xff' * 4 + le(1) + le(0x01000000) + le(8) + bytes([1, 1, 0]) + le(0) + bytes.fromhex('12345678') + b'\x5a')
+WANT = (bytes([0x00, 0x03, 0x02, 0x03]) + be(0x63F71001) + be(16) + be(0xFFFFFFFF) + bytes.fromhex('12345678')
+        + b'\xff' * 4 + be(1) + be(0x01000000) + be(8) + bytes([1, 1, 0]) + be(0) + bytes.fromhex('12345678') + b'\x5a')
 # without the companion : no status, LINK_EN stays 0, the 36-bit pages answer nothing
 NONE = bytes([0x00, 0x00, 0x02, 0x02])
 

@@ -58,9 +58,8 @@ def program(seed):
         body += M.mapping(0, 0xFFFF0000 + k * 0x1000, 0xFFFFF0 + k, AM | M.X | R)
     body += '\t\tLDA\t\t#$80\n\t\tSTA\t\t>RING\n\t\tLDA\t\t#$03\n\t\tSTA\t\t>LCTRL\n'
 
-    def reg(n, v):                      # the byte of lowest address is the least significant one
-        swapped = int.from_bytes(v.to_bytes(4, 'little'), 'big')
-        return '\t\tLDQ\t\t#$%08X\n\t\tSTQ\t\t>GFX+%d\n' % (swapped, 8 * n)
+    def reg(n, v):
+        return '\t\tLDQ\t\t#$%08X\n\t\tSTQ\t\t>GFX+%d\n' % (v, 8 * n)
 
     fb = bytearray(SIZE)
     for y in range(ROWS):               # a random picture, written by the processor
@@ -91,7 +90,7 @@ def program(seed):
     for n, v in zip(range(4, 12), (WIDTH, 8, 8, 8, HEIGHT, 2, 2, 4)):
         body += reg(n, v)
     body += reg(2, 0) + reg(0, 1)
-    body += ('WAIT\t\tLDA\t\t>GFX+96\n\t\tCMPA\t#3\n\t\tBLO\t\tWAIT\n'          # 3 frames
+    body += ('WAIT\t\tLDA\t\t>GFX+99\n\t\tCMPA\t#3\n\t\tBLO\t\tWAIT\n'          # 3 frames
              '\t\tLDQ\t\t>GFX+120\n\t\tSTQ\t\t>RES\n\t\tLDQ\t\t>GFX+8\n\t\tSTQ\t\t>RES+4\n'
              '\t\tLDQ\t\t>GFX+208\n\t\tSTQ\t\t>RES+8\nEND\t\tBRA\t\tEND\n')
     equ = 'LCTRL\tEQU\t$FFFE1021\nGFX\tEQU\t$FFFC1000\nFB\tEQU\t$FFFC3000\n'
@@ -151,8 +150,8 @@ def check(label, ok, more=''):
 
 
 got = open(res, 'rb').read() if os.path.exists(res) else b''
-check('ID, STATUS, E_STATUS', got[:4] == (0x63F45001).to_bytes(4, 'little') and got[4:5] != b'' and (got[4] & 0x0C) == 0x0C
-      and got[8:9] == b'\x02', got.hex())
+check('ID, STATUS, E_STATUS', got[:4] == (0x63F45001).to_bytes(4, 'big') and got[7:8] != b'' and (got[7] & 0x0C) == 0x0C
+      and got[11:12] == b'\x02', got.hex())
 got = open(mem, 'rb').read() if os.path.exists(mem) else b''
 diff = [i for i in range(SIZE) if i >= len(got) or got[i] != fb[i]]
 check('frame memory after 60 ops', not diff, '%d bytes differ, first at %s' % (len(diff), diff[:1]))

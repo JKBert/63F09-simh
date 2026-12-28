@@ -50,7 +50,7 @@ CASES = [
     ('CRC of the fill', 0, 0, request(CRC, 0x2000, struct.pack('>I', 32)), response(0, struct.pack('>I', zlib.crc32(fill)))),
     ('CRC of nothing', 0, 0, request(CRC, 0x2000, struct.pack('>I', 0)), response(0, b'\0\0\0\0')),
     ('MEMTEST 64 bytes', 0, 0, request(MEMTEST, 0x3000, struct.pack('>I', 64), 8), response(0, b'\0\0\0\0' + b'\xff' * 5)),
-    ('register of the map', 2, 0, request(RD, 0xE00078000, struct.pack('>H', 4), 4), response(0, b'\x01\x10\xf7\x63')),
+    ('register of the map', 2, 0, request(RD, 0xE00078000, struct.pack('>H', 4), 4), response(0, b'\x63\xf7\x10\x01')),
     ('wrong CRC', 0, 0, request(INFO, bad=1), response(1)),
     ('unknown operation', 0, 0, request(9), response(2)),
     ('misaligned', 0, 0, request(RD, 0x1002, struct.pack('>H', 4), 4), response(3)),

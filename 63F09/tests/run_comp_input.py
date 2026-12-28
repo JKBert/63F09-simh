@@ -27,7 +27,7 @@ def program():
     body += M.mapping(0, 0xFFFC1000, 0xE00008, AM | W | R)      # slot 1
     body += '\t\tLDA\t\t#$80\n\t\tSTA\t\t>RING\n\t\tLDA\t\t#$03\n\t\tSTA\t\t>LCTRL\n'
     for n, v in ((4, 320), (5, 8), (6, 8), (7, 8), (8, 200), (9, 2), (10, 2), (11, 4), (0, 1)):
-        body += '\t\tLDQ\t\t#$%s\n\t\tSTQ\t\t>GFX+%d\n' % (v.to_bytes(4, 'little').hex().upper(), 8 * n)
+        body += '\t\tLDQ\t\t#$%s\n\t\tSTQ\t\t>GFX+%d\n' % (v.to_bytes(4, 'big').hex().upper(), 8 * n)
     body += ('\t\tLDA\t\t#$01\n\t\tSTA\t\t>PS2\n\t\tSTA\t\t>PS2+4\n\t\tLDA\t\t#$F4\n\t\tSTA\t\t>PS2+5\n'
              'ACK\t\tLDA\t\t>PS2+4\n\t\tBITA\t#$01\n\t\tBEQ\t\tACK\n\t\tLDA\t\t>PS2+5\n'
              '\t\tLDX\t\t#$%08X\n\t\tLDY\t\t#$%08X\n\t\tCLR\t\t>LAST\n' % (RESK, RESM) +

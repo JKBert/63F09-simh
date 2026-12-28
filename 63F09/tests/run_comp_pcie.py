@@ -35,10 +35,14 @@ def program():
         body += M.mapping(0, v, p, AM | W | R)
     body += '\t\tLDA\t\t#$80\n\t\tSTA\t\t>RING\n\t\tLDA\t\t#$03\n\t\tSTA\t\t>LCTRL\n'
     want, names = [], []
+
+    def order(a):
+        return 'big' if a & ~0xFFF in (REG, 0xFFFC5000) else 'little'     # 0xFFFC5000 : slot 15
+
     n = [0]
 
-    def wr(a, v):                       # a word of 32 bits, little-endian as on the bus
-        return '\t\tLDQ\t\t#$%s\n\t\tSTQ\t\t>$%08X\n' % (v.to_bytes(4, 'little').hex().upper(), a)
+    def wr(a, v):                       # a word of 32 bits : big endian in the adapter, little in the card
+        return '\t\tLDQ\t\t#$%s\n\t\tSTQ\t\t>$%08X\n' % (v.to_bytes(4, order(a)).hex().upper(), a)
 
     def byte(a, v):
         return '\t\tLDA\t\t#$%02X\n\t\tSTA\t\t>$%08X\n' % (v, a)
@@ -46,6 +50,7 @@ def program():
     def keep(name, a, v):
         names.append(name)
         want.append(v)
+        orders.append(order(a))
         t = '\t\tLDQ\t\t>$%08X\n\t\tSTQ\t\t>RES+%d\n' % (a, 4 * n[0])
         n[0] += 1
         return t
@@ -100,6 +105,7 @@ def program():
     return body + M.EQUS + equ + M.VECT, names, want
 
 
+orders = []
 asm, names, want = program()
 tmp, elf = M.build(asm)
 if tmp is None:
@@ -114,7 +120,7 @@ if '-v' in sys.argv:
 got = open(res, 'rb').read() if os.path.exists(res) else b''
 bad = 0
 for i, (name, w) in enumerate(zip(names, want)):
-    g = int.from_bytes(got[4 * i:4 * i + 4], 'little') if len(got) >= 4 * i + 4 else None
+    g = int.from_bytes(got[4 * i:4 * i + 4], orders[i]) if len(got) >= 4 * i + 4 else None
     if g != w:
         bad += 1
         print('FAIL %s : %s, expected %08X' % (name, None if g is None else '%08X' % g, w))

@@ -40,7 +40,7 @@ for i, d in enumerate(DESCS):
 
 
 def reg(r, v):
-    return '\t\tLDQ\t\t#$%s\n\t\tSTQ\t\t>SATA+%d\n' % (v.to_bytes(4, 'little').hex().upper(), 8 * r)
+    return '\t\tLDQ\t\t#$%s\n\t\tSTQ\t\t>SATA+%d\n' % (v.to_bytes(4, 'big').hex().upper(), 8 * r)
 
 
 def program():
@@ -68,18 +68,18 @@ def program():
         return reg(0x10, op | tag << 8) + reg(0x11, lba) + reg(0x12, 0) + reg(0x13, count) + reg(0x14, addr) + reg(0x15, 0)
 
     def idle(label):
-        return '%s\t\tLDA\t\t>SATA+16\n\t\tBITA\t#$05\n\t\tBNE\t\t%s\n' % (label, label)
+        return '%s\t\tLDA\t\t>SATA+19\n\t\tBITA\t#$05\n\t\tBNE\t\t%s\n' % (label, label)
 
     body += keep(0) + keep(2) + reg(4, 0x7F)
     body += cmd(2, 0, 0, 0, ID) + idle('W1') + keep(8)
     body += cmd(0, 3, 7, 4, RD) + cmd(1, 9, 50, 2, WSRC) + idle('W2') + keep(5) + keep(6)
     body += reg(6, 0xFFFFFFFF) + cmd(0, 4, SECTORS, 1, RD)
-    body += 'W3\t\tLDA\t\t>SATA+16\n\t\tBITA\t#$02\n\t\tBEQ\t\tW3\n' + keep(5) + keep(3)
-    body += cmd(5, 0, 0, 1, LOG) + 'W4\t\tLDA\t\t>SATA+16\n\t\tBITA\t#$07\n\t\tBNE\t\tW4\n' + keep(5) + keep(7)
+    body += 'W3\t\tLDA\t\t>SATA+19\n\t\tBITA\t#$02\n\t\tBEQ\t\tW3\n' + keep(5) + keep(3)
+    body += cmd(5, 0, 0, 1, LOG) + 'W4\t\tLDA\t\t>SATA+19\n\t\tBITA\t#$07\n\t\tBNE\t\tW4\n' + keep(5) + keep(7)
     body += reg(3, 0x7F) + keep(3)
     # the ring : 16 entries
     body += reg(0x18, RING) + reg(0x19, 0) + reg(0x1A, 16) + reg(0x1F, 0) + reg(0x1D, 0x00012001) + reg(0x1B, len(DESCS))
-    body += 'W5\t\tLDA\t\t>SATA+224\n\t\tCMPA\t#%d\n\t\tBNE\t\tW5\n' % len(DESCS)          # SQ_TAIL
+    body += 'W5\t\tLDA\t\t>SATA+227\n\t\tCMPA\t#%d\n\t\tBNE\t\tW5\n' % len(DESCS)          # SQ_TAIL
     body += keep(0x1C) + keep(3) + keep(0x1D) + keep(0x20) + keep(0x21) + keep(0x22)
     body += 'END\t\tBRA\t\tEND\n'
     equ = 'LCTRL\tEQU\t$FFFE1021\nSATA\tEQU\t$FFFC1000\n'
@@ -117,7 +117,7 @@ def check(label, got, want):
 m = open(dump, 'rb').read()
 res = open(res, 'rb').read()
 img = open(img, 'rb').read()
-v = [int.from_bytes(res[4 * i:4 * i + 4], 'little') for i in range(nres)]
+v = [int.from_bytes(res[4 * i:4 * i + 4], 'big') for i in range(nres)]
 names = ('ID', 'STATUS', 'NQ_STATUS', 'SACTIVE after two commands', 'DONE_TAGS', 'SACTIVE stopped', 'IRQ_STATUS stopped',
          'SACTIVE after the log', 'ABORT_TAGS', 'IRQ_STATUS cleared', 'SQ_TAIL', 'IRQ_STATUS of the ring', 'RING', 'N_CMD',
          'N_DONE', 'N_ERR')

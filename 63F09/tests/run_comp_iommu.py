@@ -47,8 +47,8 @@ def combine(coefs, blocks):
 
 
 def store(base, offset, v):
-    """a 32-bit register, little endian"""
-    return '\t\tLDQ\t\t#$%s\n\t\tSTQ\t\t>%s+%d\n' % (v.to_bytes(4, 'little').hex().upper(), base, offset)
+    """a 32-bit register"""
+    return '\t\tLDQ\t\t#$%s\n\t\tSTQ\t\t>%s+%d\n' % (v.to_bytes(4, 'big').hex().upper(), base, offset)
 
 
 def reg(r, v):
@@ -91,7 +91,7 @@ def program():
         dp, dq = CASES[name]
         t = reg(4, N) + ''.join(reg(16 + i, a // 64) + reg(32 + i, 1 | (1 << i) << 8) for i, a in enumerate(SRC))
         t += reg(5, LINES) + reg(6, dp // 64) + reg(7, dq // 64) + reg(1, 0x31)
-        t += 'W%d\t\tLDA\t\t>PQ+16\n\t\tBITA\t#$02\n\t\tBEQ\t\tW%d\n' % (lab[0], lab[0])
+        t += 'W%d\t\tLDA\t\t>PQ+19\n\t\tBITA\t#$02\n\t\tBEQ\t\tW%d\n' % (lab[0], lab[0])
         t += reg(2, 2)                                          # the interrupt of the engine
         t += keep(name + ' : flag', 'IOM+16') + keep(name + ' : first refusal', 'IOM+24') + keep(name + ' : count', 'IOM+32')
         t += keep(name + ' : sources', 'MAP+48')
@@ -151,7 +151,7 @@ def check(label, got, want):
 
 m = open(dump, 'rb').read()
 res = open(res, 'rb').read()
-v = {n: int.from_bytes(res[4 * i:4 * i + 4], 'little') for i, n in enumerate(names)}
+v = {n: int.from_bytes(res[4 * i:4 * i + 4], 'big') for i, n in enumerate(names)}
 
 
 def refusal(write, page):

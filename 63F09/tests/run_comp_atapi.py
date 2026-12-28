@@ -22,7 +22,7 @@ mem = {WSRC: SRC}
 
 
 def reg(r, v):
-    return '\t\tLDQ\t\t#$%s\n\t\tSTQ\t\t>SATA+%d\n' % (v.to_bytes(4, 'little').hex().upper(), 8 * r)
+    return '\t\tLDQ\t\t#$%s\n\t\tSTQ\t\t>SATA+%d\n' % (v.to_bytes(4, 'big').hex().upper(), 8 * r)
 
 
 def program():
@@ -54,7 +54,7 @@ def program():
         for i in range(3):
             t += reg(0x0C + i, int.from_bytes(cdb[4 * i:4 * i + 4], 'big'))
         t += reg(0x10, op) + reg(0x13, count) + reg(0x14, addr) + reg(0x15, 0)
-        t += 'C%d\t\tLDA\t\t>SATA+24\n\t\tBITA\t#$02\n\t\tBEQ\t\tC%d\n' % (lab[0], lab[0])
+        t += 'C%d\t\tLDA\t\t>SATA+27\n\t\tBITA\t#$02\n\t\tBEQ\t\tC%d\n' % (lab[0], lab[0])
         return t + reg(3, 0x02) + keep(8) + keep(0x0A)
 
     def rw(code, lba, n):
@@ -119,7 +119,7 @@ def check(label, got, want):
 m = open(dump, 'rb').read()
 res = open(res, 'rb').read()
 img = open(img, 'rb').read()
-v = [int.from_bytes(res[4 * i:4 * i + 4], 'little') for i in range(nres)]
+v = [int.from_bytes(res[4 * i:4 * i + 4], 'big') for i in range(nres)]
 check('signature', v[0], 0xEB140101)
 want = (('IDENTIFY DEVICE', 0x0451, None), ('IDENTIFY PACKET DEVICE', 0x50, None), ('unit attention', 0x6051, 0),
         ('REQUEST SENSE', 0x50, 20), ('TEST UNIT READY', 0x50, 0), ('INQUIRY', 0x50, 36), ('READ CAPACITY', 0x50, 8),

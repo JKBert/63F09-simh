@@ -191,17 +191,17 @@ def program():
             lo += 1
 
     def reg(r, v):
-        return '\t\tLDQ\t\t#$%s\n\t\tSTQ\t\t>GETH+%d\n' % (v.to_bytes(4, 'little').hex().upper(), 8 * r)
+        return '\t\tLDQ\t\t#$%s\n\t\tSTQ\t\t>GETH+%d\n' % (v.to_bytes(4, 'big').hex().upper(), 8 * r)
 
     body += reg(5, 0x0200) + reg(6, 0x00000001) + reg(10, TXR) + reg(11, ENTRIES) + reg(15, RXR) + reg(16, ENTRIES)
     body += reg(17, ENTRIES - 1) + reg(4, 0x1F)
     body += reg(1, 0x453)               # TX, RX, BC, RX_CSUM, VLAN_STRIP, 1000 Mbit/s is bits 9:8 = 2
     body = body.replace(reg(1, 0x453), reg(1, 0x653))
     body += reg(12, n)
-    body += 'WAIT\t\tLDA\t\t>GETH+104\n\t\tCMPA\t#%d\n\t\tBNE\t\tWAIT\n' % n      # TX_TAIL
+    body += 'WAIT\t\tLDA\t\t>GETH+107\n\t\tCMPA\t#%d\n\t\tBNE\t\tWAIT\n' % n      # TX_TAIL
     # MDIO : read the identifier (register 3) of the PHY 0
     body += reg(20, 0x80000000 | (2 << 28) | (3 << 18))
-    body += 'MDW\t\tLDA\t\t>GETH+170\n\t\tBEQ\t\tMDW\n'                           # bit 16 of MDIO_DATA : done
+    body += 'MDW\t\tLDA\t\t>GETH+169\n\t\tBEQ\t\tMDW\n'                           # bit 16 of MDIO_DATA : done
     for i, r in enumerate((21, 2, 3, 18, 24, 25, 26, 27, 37, 36, 57, 58, 0)):
         body += '\t\tLDQ\t\t>GETH+%d\n\t\tSTQ\t\t>RES+%d\n' % (8 * r, 4 * i)
     body += 'END\t\tBRA\t\tEND\n'
@@ -252,7 +252,7 @@ for i, (f, s, tci) in enumerate(rx):
         check('frame %d : byte %d' % (i, k), got[k:k + 8], f[k:k + 8])
     checks += 4
 check('no frame more', mem[RXR + 16 * len(rx) + 10:RXR + 16 * len(rx) + 12], b'\0\0')
-v = [int.from_bytes(res[4 * i:4 * i + 4], 'little') for i in range(13)]
+v = [int.from_bytes(res[4 * i:4 * i + 4], 'big') for i in range(13)]
 refused = 2
 for label, got, want in (('MDIO_DATA', v[0], 0x1A231), ('STATUS', v[1], 0x0D), ('IRQ_STATUS', v[2] & 0x17, 0x17),
                          ('RX_TAIL', v[3], len(rx)), ('frames sent', v[4], len(tx) - refused), ('refused', v[5], refused),

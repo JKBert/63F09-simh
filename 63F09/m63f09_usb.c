@@ -987,12 +987,12 @@ static void reg_wr (int r, uint32 v)
 
 static uint32 usb_rd (int reg, int hi)
 {
-    return bswap (reg_rd (((reg << 1) | hi) & 31));
+    return reg_rd (((reg << 1) | hi) & 31);
 }
 
 static void usb_wr (int reg, int hi, uint32 v)
 {
-    reg_wr (((reg << 1) | hi) & 31, bswap (v));
+    reg_wr (((reg << 1) | hi) & 31, v);
 }
 
 static void usb_hw_reset (void)
