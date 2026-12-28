@@ -27,6 +27,9 @@
      +29     read: number of cores (7-4), shared FPU (3), number of the core that reads (2-0) ; 0 with one core.
      +30     divider N of the tick clock, 3..128 (other values ignored), reset 3: the cores run at 300 / N MHz.
      +31     read: (300 + N / 2) / N, the frequency of the cores in MHz.
+     +38     interrupts between cores, bit n = core n.  Read: the pending requests.  Write: a 1 in the bit of another core raises its
+             request, a 1 in the writer's own bit acknowledges it, a 0 does nothing.  A request pulls the EIRQ14 of its core (it does
+             not go through the assignment register of EIRQ14) ; a stopped core keeps it.  0 with one core.
    SLEEP (draft ~/cvs/gcc/work_63f09/sleep_20261126/SLEEP.md, addresses PROVISIONAL, the decoding of the BAC widened to 64 bytes, A(5:0)):
      +32     SLEEP_MODE: 1-0 the mode of the next sleep (0 none, 1 clocks of the cores, 2 all the clocks of the generator, 3 the generator
              stopped), 2 KEEP_ETH (mode 2: the 50 MHz of Ethernet kept).  Back to 0 at the wake-up (a sleep is asked for each time).
@@ -70,6 +73,7 @@ static struct {
     uint8 sel[NLINES];                                  /* 1 : the line is routed to target (IRQ_SEL_V) */
     uint8 last[NLINES];                                 /* SIGNAL_LAST_INTERRUPTED_CPU */
     int   lock;                                         /* core that holds LOCK, or -1 */
+    uint8  ipi;                                         /* +38 : pending requests between cores */
 } bac;
 
 /* SLEEP */
@@ -143,6 +147,14 @@ static int candidate (int line, int k)
     return m63f09_bac_started (k) && ((bac.mask[reg_of_line (line)] >> k) & 1);
 }
 
+/* The line of core k, routed or released.  EIRQ14 is also pulled by the request of another core. */
+static void drive (int k, int line, int level)
+{
+    if (line == SLEEP_LINE && ((bac.ipi >> k) & 1))
+        level = 1;
+    m63f09_set_line (&m63f09_cores[k], line, level);
+}
+
 /* The core of an active line, chosen again when its core is no more a candidate */
 static void route (int line)
 {
@@ -152,7 +164,7 @@ static void route (int line)
         if (bac.level[line] && candidate (line, bac.target[line]))
             return;
         bac.sel[line] = 0;
-        m63f09_set_line (&m63f09_cores[bac.target[line]], line, 0);
+        drive (bac.target[line], line, 0);
     }
     if (!bac.level[line])
         return;
@@ -162,7 +174,7 @@ static void route (int line)
         if (candidate (line, id)) {
             bac.last[line] = bac.target[line] = (uint8) id;
             bac.sel[line] = 1;
-            m63f09_set_line (&m63f09_cores[id], line, 1);
+            drive (id, line, 1);
             return;
         }
     }
@@ -175,6 +187,17 @@ static void route_all (void)
     for (i = 0; i < NLINES; i++)
         route (i);
     m63f09_sleep_check ();
+}
+
+/* A write to +38 by the core which has the bus */
+static void ipi_wr (uint8 val)
+{
+    uint8 own = (uint8) (1u << m63f09_cur);
+    int k;
+
+    bac.ipi = (uint8) ((bac.ipi | (val & cpu_mask () & ~own)) & ~(val & own));
+    for (k = 0; k < m63f09_ncores; k++)
+        drive (k, SLEEP_LINE, bac.sel[SLEEP_LINE] && bac.level[SLEEP_LINE] && bac.target[SLEEP_LINE] == k);
 }
 
 /* A device asks for a line (1) or releases it (0) */
@@ -374,7 +397,7 @@ int m63f09_sleep_idle (void)
     for (k = 0; k < m63f09_ncores; k++)
         if (sim_is_active (&mmu_unit[k]))
             return 0;
-    if (any_line ())                                    /* as the RTL: no sleep while an interrupt line is active */
+    if (any_line () || (bac.ipi & bac.config))          /* as the RTL: no sleep while an interrupt line is active */
         return 0;
     slp.smode = slp.mode & 3;
     slp.state = 1;
@@ -465,6 +488,10 @@ static t_stat bac_set_fpu (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
 static int bac_rd (void *ctx, uint32 off, uint8 *val)
 {
     off &= 0x3F;
+    if (off == 38) {
+        *val = bac.ipi;
+        return 0;
+    }
     if (off >= 32) {
         *val = sleep_rd (off);
         return 0;
@@ -488,6 +515,10 @@ static int bac_rd (void *ctx, uint32 off, uint8 *val)
 static int bac_wr (void *ctx, uint32 off, uint8 val)
 {
     off &= 0x3F;
+    if (off == 38) {
+        ipi_wr (val);
+        return 0;
+    }
     if (off >= 32) {
         sleep_wr (off, val);
         return 0;
@@ -527,6 +558,9 @@ static t_stat bac_reset (DEVICE *dptr)
     for (i = 0; i < NLINES; i++)
         if (bac.level[i])                               /* the devices keep their lines: the routing starts again from core 0 */
             m63f09_set_line (&m63f09_cores[bac.target[i]], i, 0), bac.level[i] = 0;
+    bac.ipi = 0;
+    for (i = 0; i < m63f09_ncores; i++)
+        m63f09_set_line (&m63f09_cores[i], SLEEP_LINE, 0);
     memset (bac.target, 0, sizeof (bac.target));
     memset (bac.sel, 0, sizeof (bac.sel));
     bac.lock = -1;
@@ -627,6 +661,7 @@ REG bac_reg[] = {
     { BRDATAD (TARGET, bac.target, 10, 8, NLINES, "core of the routed line, by line") },
     { DRDATAD (SPEED, bac.speed, 8, "divider N of the tick clock (cores at 300 / N MHz)") },
     { DRDATAD (LOCK, bac.lock, 8, "core that holds LOCK (-1 none)"), REG_HRO },
+    { HRDATAD (IPI, bac.ipi, 8, "requests between cores (+38), bit n = core n"), REG_RO },
     { HRDATAD (SLEEPMODE, slp.mode, 8, "SLEEP_MODE") },
     { HRDATAD (WAKEMASK, slp.mask, 16, "WAKE_MASK") },
     { HRDATAD (WAKECAUSE, slp.cause, 16, "WAKE_CAUSE") },
