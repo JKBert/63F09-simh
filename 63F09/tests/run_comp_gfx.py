@@ -162,4 +162,21 @@ else:
     w, h, pix = png(os.path.join(tmp, shots[0])) if shots[0].endswith('png') else (0, 0, [])
     wrong = sum(1 for y in range(h) for x in range(w) if pix[y][x] != (fb[addr(x, y) + 2], fb[addr(x, y) + 1], fb[addr(x, y)]))
     check('picture %dx%d' % (w, h), (w, h) == (WIDTH, HEIGHT) and not wrong, '%s : %d pixels differ' % (shots[0], wrong))
+
+
+# SET GFX WINDOW and NOWINDOW, with no program : what a screenshot gives, and no wait without an end
+def session(commands):
+    open(os.path.join(tmp, 'w.ini'), 'w').write('set comp enable\n%squit\n' % commands)
+    return subprocess.run([M.SIM, os.path.join(tmp, 'w.ini')], capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                          timeout=120, env=dict(os.environ, SDL_VIDEODRIVER='dummy'))
+
+
+kept = os.path.join(tmp, 'kept')
+r = session('set gfx window\nshow gfx\nreset\nscreenshot %s\n' % kept)
+shots = [f for f in os.listdir(tmp) if f.startswith('kept')]
+w, h = png(os.path.join(tmp, shots[0]))[:2] if shots and shots[0].endswith('png') else (640, 480)
+check('window before any program', bool(shots) and (w, h) == (640, 480), r.stdout[-300:])
+r = session('set gfx nowindow\nshow gfx\nscreenshot %s\n' % os.path.join(tmp, 'none'))
+check('no window, no screenshot', not [f for f in os.listdir(tmp) if f.startswith('none')] and 'nowindow' in r.stdout
+      and 'No video' in r.stdout, r.stdout[-300:])
 sys.exit(1 if bad else 0)

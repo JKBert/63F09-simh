@@ -27,6 +27,8 @@
    The screen is a window of SDL2 (sim_video), of HACT x VACT pixels, opened when CTRL bit 0 (ENABLE) is set ; it is redrawn at
    the start of each vertical blanking (the period is that of the timing registers at 148.5 MHz), which counts a frame and raises
    the interrupt.  SCREENSHOT file writes the picture.  Without SDL2 the registers, the memory and the engine work, with no window.
+   SET GFX WINDOW opens the window at once and keeps it through the resets ; SET GFX NOWINDOW : there is none ; SET GFX
+   AUTOWINDOW : as said above (default).  SHOW GFX says which one is chosen.
    Not modelled : the time of the 2D engine (an operation is done at once), the underrun of the line FIFO, the transmitter (INT).
 */
 
@@ -135,6 +137,12 @@ static uint32 win_w, win_h;
 static uint32 *pix = NULL, *last = NULL;
 #endif
 
+/* SET GFX AUTOWINDOW | WINDOW | NOWINDOW */
+#define WINDOW_AUTO     0                               /* opened when the program turns the display on */
+#define WINDOW_KEPT     1                               /* opened by the command, kept through the resets */
+#define WINDOW_NONE     2                               /* never */
+static int window_mode = WINDOW_AUTO;
+
 static uint8 *fb_mem (void)
 {
     if (!fb)
@@ -227,6 +235,26 @@ static void screen_close (void)
     pix = last = NULL;
 }
 
+/* a window of w x h pixels, black ; the one which has another size is closed first */
+static t_bool screen_open (uint32 w, uint32 h)
+{
+    if (win && (w != win_w || h != win_h))
+        screen_close ();
+    if (win)
+        return TRUE;
+    pix = (uint32 *) calloc ((size_t) w * h, 4);
+    last = (uint32 *) calloc ((size_t) w * h, 4);
+    vid_set_keyboard_positional (TRUE);                 /* PS/2 and USB give places of keys, the guest has the layout */
+    if (!pix || !last || vid_open_window (&win, &gfx_dev, "63F45", w, h, SIM_VID_INPUTCAPTURED) != SCPE_OK) {
+        win = NULL;
+        screen_close ();
+        return FALSE;
+    }
+    win_w = w;
+    win_h = h;
+    return TRUE;
+}
+
 static void screen_draw (void)
 {
     static const uint32 bars[8] = { 0xFFFFFF, 0xFFFF00, 0x00FFFF, 0x00FF00, 0xFF00FF, 0xFF0000, 0x0000FF, 0x000000 };
@@ -235,22 +263,10 @@ static void screen_draw (void)
     SIM_MOUSE_EVENT mev;
     static int buttons = 0;
 
-    if (w == 0 || h == 0 || w > MAXW || h > MAXH)
+    if (window_mode == WINDOW_NONE || w == 0 || h == 0 || w > MAXW || h > MAXH)
         return;
-    if (win && (w != win_w || h != win_h))
-        screen_close ();
-    if (!win) {
-        pix = (uint32 *) calloc ((size_t) w * h, 4);
-        last = (uint32 *) calloc ((size_t) w * h, 4);
-        vid_set_keyboard_positional (TRUE);             /* PS/2 and USB give places of keys, the guest has the layout */
-        if (!pix || !last || vid_open_window (&win, &gfx_dev, "63F45", w, h, SIM_VID_INPUTCAPTURED) != SCPE_OK) {
-            win = NULL;
-            screen_close ();
-            return;
-        }
-        win_w = w;
-        win_h = h;
-    }
+    if (!screen_open (w, h))
+        return;
     /* A key or a movement of the window goes to one device only, the PS/2 one of the SoC if it is there and enabled, else
        the USB one : with both, a program that reads the two keyboards would see every key twice. */
     while (vid_poll_mouse (&mev) == SCPE_OK) {
@@ -422,7 +438,8 @@ static void gfx_hw_reset (void)
     sim_cancel (&gfx_unit);
     memset (&g, 0, sizeof (g));
     mmcm.prst = 0;                                      /* the registers of the MMCM are kept */
-    screen_close ();
+    if (window_mode != WINDOW_KEPT)
+        screen_close ();
 }
 
 static const m63f09_comp_slot_t gfx_slot = { gfx_rd, gfx_wr, gfx_hw_reset, 0 };
@@ -483,7 +500,40 @@ static t_stat show_monitor (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
     return SCPE_OK;
 }
 
+static t_stat set_window (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
+{
+    if (cptr && *cptr)
+        return SCPE_ARG;
+    if (val == WINDOW_KEPT) {
+#ifdef USE_SIM_VIDEO
+        /* before the program runs : the size it has set, else that of the screen plugged in */
+        uint32 w = g.tim[0] ? g.tim[0] : mon_w ? mon_w : 640;
+        uint32 h = g.tim[4] ? g.tim[4] : mon_h ? mon_h : 480;
+
+        if (w > MAXW || h > MAXH || !screen_open (w, h))
+            return sim_messagef (SCPE_OPENERR, "The window cannot be opened\n");
+#else
+        return SCPE_NOFNC;                              /* built without SDL2 */
+#endif
+    }
+    else
+        screen_close ();
+    window_mode = val;
+    return SCPE_OK;
+}
+
+static t_stat show_window (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
+{
+    fprintf (st, "%s", window_mode == WINDOW_KEPT ? "window" : window_mode == WINDOW_NONE ? "nowindow" : "autowindow");
+    return SCPE_OK;
+}
+
 static MTAB gfx_mod[] = {
+    { MTAB_XTD | MTAB_VDV, WINDOW_KEPT, "WINDOW", "WINDOW", &set_window, &show_window, NULL,
+      "the window is opened at once and stays open (a change of resolution opens it again)" },
+    { MTAB_XTD | MTAB_VDV, WINDOW_NONE, NULL, "NOWINDOW", &set_window, NULL, NULL, "no window" },
+    { MTAB_XTD | MTAB_VDV, WINDOW_AUTO, NULL, "AUTOWINDOW", &set_window, NULL, NULL,
+      "the window is opened when the display is turned on (default)" },
     { MTAB_XTD | MTAB_VDV | MTAB_VALR, 0, "MONITOR", "MONITOR", &set_monitor, &show_monitor, NULL,
       "screen plugged in : WxH of its preferred mode (EDID), with /inches its diagonal, or NONE" },
     { 0 }

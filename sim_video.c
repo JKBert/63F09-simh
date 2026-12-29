@@ -2759,12 +2759,13 @@ else {
     }
 }
 
-static t_stat _screenshot_stat;
-static const char *_screenshot_filename;
+static volatile t_stat _screenshot_stat;
+static char _screenshot_filename[CBUFSIZE];     /* a copy : the video thread may serve a request after its wait is given up */
 
 void vid_screenshot_event (void)
 {
 VID_DISPLAY *vptr;
+t_bool shot = FALSE;
 int i = 0, n;
 char *name = (char *)malloc (strlen (_screenshot_filename) + 5);
 char *extension = strrchr ((char *)_screenshot_filename, '.');
@@ -2786,6 +2787,7 @@ for (vptr = &vid_first; vptr != NULL; vptr = vptr->next) {
         sprintf (name + n, "%d%s", i++, extension);
     else
         sprintf (name + n, "%s", extension);
+    shot = TRUE;
     _screenshot_stat = _vid_screenshot (vptr, name);
     if (_screenshot_stat != SCPE_OK) {
         free (name);
@@ -2793,16 +2795,19 @@ for (vptr = &vid_first; vptr != NULL; vptr = vptr->next) {
         }
     }
 free (name);
+if (!shot)                                      /* a display counted active with no window : answer all the same */
+    _screenshot_stat = SCPE_UDIS;
 }
 
 t_stat vid_screenshot (const char *filename)
 {
 SDL_Event user_event;
+int wait;
 
 if (!vid_active)
     return sim_messagef (SCPE_UDIS , "No video display is active\n");
 _screenshot_stat = -1;
-_screenshot_filename = filename;
+strlcpy (_screenshot_filename, filename, sizeof (_screenshot_filename));
 
 user_event.type = SDL_USEREVENT;
 user_event.user.code = EVENT_SCREENSHOT;
@@ -2814,8 +2819,12 @@ while (SDL_PushEvent (&user_event) < 0)
 #else
 vid_screenshot_event ();
 #endif
-while (_screenshot_stat == -1)
+for (wait = 0; (_screenshot_stat == -1) && (wait < 1500); wait++)    /* 30 seconds at most */
     SDL_Delay (20);
+if (_screenshot_stat == -1)
+    return sim_messagef (SCPE_IOERR, "No answer of the video display to the screenshot\n");
+if (_screenshot_stat == SCPE_UDIS)
+    return sim_messagef (SCPE_UDIS, "No video window to take a screenshot of\n");
 return _screenshot_stat;
 }
 
