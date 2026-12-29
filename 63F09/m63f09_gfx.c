@@ -21,9 +21,11 @@
 
    Source: the VHDL of the companion (63F45.vhd) and 63F45_SPEC.md.  Present with the companion (SET COMP ENABLE) :
      registers in the slot 1 ($E:0000:8000 + 8 n) : 0 CTRL, 1 STATUS, 2 START, 3 PITCH, 4-11 timing, 12 FRAME, 13 FIFO, 15 ID,
-     16-26 the 2D engine (FILL, COPY, MONO with a raster operation)
-     frame memory of 24 MiB at $D:0000:0000 (window of 32 MiB, it wraps), 3 bytes per pixel (B, G, R ; R, G, B with CTRL bit 5),
-     a beat of 6 bytes = 2 pixels : START and PITCH are in beats
+     14 capabilities, 16-26 the 2D engine (FILL, COPY, MONO with a raster operation, coverage of 4 bits, pattern of 8 x 8, operations
+     out of the memory refused, interrupt at the end with CTRL bit 8), 32-39 the hardware cursor and the pattern
+     frame memory of 24 MiB at $D:0000:0000, 3 bytes per pixel (B, G, R ; R, G, B with CTRL bit 5), a beat of 6 bytes = 2 pixels :
+     START and PITCH are in beats.  Window of 64 MiB : at offset 0 the bytes (32 MiB, it wraps), at offset 32 MiB the same pixels
+     with 4 bytes each (the fourth is read as 0 and dropped)
    The screen is a window of SDL2 (sim_video), of HACT x VACT pixels, opened when CTRL bit 0 (ENABLE) is set ; it is redrawn at
    the start of each vertical blanking (the period is that of the timing registers at 148.5 MHz), which counts a frame and raises
    the interrupt.  SCREENSHOT file writes the picture.  Without SDL2 the registers, the memory and the engine work, with no window.
@@ -44,6 +46,10 @@
 #define GFX_ID          0x63F45001u
 #define ADDR_MASK       0x3FFFFFu                       /* a beat address : 22 bits */
 #define ROW_MAX        2046                            /* pixels of a row of the engine */
+#define GFX_BEATS       (GFX_SIZE / 6)
+#define GFX_VIEW4       (32u << 20)                     /* offset of the view of 4 bytes per pixel in the window */
+#define GFX_CAPS        0x3Fu                           /* 0 coverage, 1 view of 4 bytes, 2 cursor, 3 interrupt of the engine,
+                                                           4 pattern, 5 operations out of the memory refused */
 #define PCLK_MHZ        148.4375                        /* after configuration */
 #define MAXW            4096
 #define MAXH            4096
@@ -52,6 +58,7 @@
 #define CTRL_TESTPAT    0x02
 #define CTRL_IRQ_EN     0x10
 #define CTRL_SWAP       0x20
+#define CTRL_EIRQ       0x100                           /* interrupt at the end of an operation of the engine */
 
 extern DEVICE gfx_dev;
 
@@ -62,8 +69,13 @@ static struct {
     uint32 tim[8];                                      /* HACT HFP HSW HBP VACT VFP VSW VBP */
     uint32 frame;
     uint32 irq_pend, vblank;
-    uint32 e_ctrl, e_dbase, e_dpitch, e_dxy, e_wh, e_sbase, e_spitch, e_sxy, e_fg, e_bg, e_done, e_err;
+    uint32 e_ctrl, e_dbase, e_dpitch, e_dxy, e_wh, e_sbase, e_spitch, e_sxy, e_fg, e_bg, e_done, e_err, e_oor;
+    uint32 pat[2];                                      /* rows 0-3 and 4-7, row 0 in the bits 31:24 */
+    uint32 cur_en, cur_xy, cur_c0, cur_c1, cur_addr;
 } g;
+
+/* The image of the cursor : 64 rows of 4 words of 16 pixels of 2 bits ; kept over a reset, as the block RAM */
+static uint32 cur_img[256];
 
 static UNIT gfx_unit;
 
@@ -150,15 +162,29 @@ static uint8 *fb_mem (void)
     return fb;
 }
 
-/* The byte of the frame memory at offset off of its window, or NULL */
+/* The byte of the frame memory at offset off of its window, or NULL.  View of 4 bytes per pixel : the first byte of a pixel (the most
+   significant of the big-endian word 0x00RRGGBB) is a byte that always reads 0 (the pointer is used for one access). */
 uint8 *m63f09_gfx_ptr (t_addr off)
 {
-    return fb_mem () ? fb + off % GFX_SIZE : NULL;
+    static uint8 pad;
+    uint32 i;
+
+    if (!fb_mem ())
+        return NULL;
+    if (off < GFX_VIEW4)
+        return fb + off % GFX_SIZE;
+    off -= GFX_VIEW4;
+    i = 3 - (off & 3);                                  /* 0, R, G, B : the bytes 2, 1, 0 of the pixel */
+    if (i == 3) {
+        pad = 0;
+        return &pad;
+    }
+    return fb + (off / 4 * 3 + i) % GFX_SIZE;
 }
 
 static void gfx_irq (void)
 {
-    m63f09_comp_irq (1, g.irq_pend && (g.ctrl & CTRL_IRQ_EN));
+    m63f09_comp_irq (1, (g.irq_pend && (g.ctrl & CTRL_IRQ_EN)) || (g.e_done && (g.ctrl & CTRL_EIRQ)));
 }
 
 /* 2D engine : the byte address of a pixel of the rectangle whose first beat is base, pitch in beats */
@@ -172,12 +198,19 @@ static uint8 rop (uint32 r, uint8 s, uint8 d)
     return (uint8) (((r & 8) ? s & d : 0) | ((r & 4) ? s & ~d : 0) | ((r & 2) ? ~s & d : 0) | ((r & 1) ? ~s & ~d : 0));
 }
 
+/* is the last beat of a rectangle inside the memory ?  base + (y + h - 1) * pitch + last */
+static int inside (uint32 base, uint32 pitch, uint32 y, uint32 h, uint32 last)
+{
+    return (t_uint64) base + ((t_uint64) y + h - 1) * pitch + last < GFX_BEATS;
+}
+
 static void engine (void)
 {
     uint32 op = g.e_ctrl & 3, r = (g.e_ctrl >> 2) & 15, transp = (g.e_ctrl >> 6) & 1;
+    uint32 aa = (g.e_ctrl >> 7) & 1, pat = (g.e_ctrl >> 9) & 1;
     uint32 w = g.e_wh & 0xFFFF, h = g.e_wh >> 16;
     uint32 dx = g.e_dxy & 0xFFFF, dy = g.e_dxy >> 16, sx = g.e_sxy & 0xFFFF, sy = g.e_sxy >> 16;
-    uint8 row[ROW_MAX * 3], draw[ROW_MAX];
+    uint8 row[ROW_MAX * 3], draw[ROW_MAX], cov[ROW_MAX];
     uint32 i, j, k, y;
     int up;
 
@@ -186,6 +219,12 @@ static void engine (void)
         w = ROW_MAX;
     if (op == 0 || w == 0 || h == 0 || !fb_mem ())
         return;
+    /* nothing is done when a rectangle would end after the memory */
+    if (!inside (g.e_dbase, g.e_dpitch, dy, h, (dx + w - 1) / 2) ||
+        (op != 1 && !inside (g.e_sbase, g.e_spitch, sy, h, (sx + w - 1) / (op == 2 ? 2 : aa ? 12 : 48)))) {
+        g.e_oor = 1;
+        return;
+    }
     /* a copy goes from the last row when the destination is after the source, as memmove */
     up = op == 2 && ((t_uint64) g.e_dbase + (t_uint64) dy * g.e_dpitch) * 2 + (dx & 1) >
                     ((t_uint64) g.e_sbase + (t_uint64) sy * g.e_spitch) * 2 + (sx & 1);
@@ -201,7 +240,20 @@ static void engine (void)
             } else {
                 uint32 c = g.e_fg;
 
-                if (op == 3) {                          /* bitmap : most significant bit first, a row begins on a beat */
+                if (op == 1 && pat) {                   /* pattern : origin e_sxy, the pixel 0 of a row is its bit 7 */
+                    uint32 py = (dy + y - sy) & 7, px = (dx + i - sx) & 7;
+
+                    if (!(g.pat[py >> 2] & (0x80000000u >> (8 * (py & 3) + px)))) {
+                        c = g.e_bg;
+                        draw[i] = !transp;
+                    }
+                }
+                if (op == 3 && aa) {                    /* 4 bits of coverage per pixel, high nibble first */
+                    uint32 a = (pix_addr (g.e_sbase, g.e_spitch, 0, sy + y) + (sx + i) / 2) % GFX_SIZE;
+
+                    cov[i] = ((sx + i) & 1) ? fb[a] & 15 : fb[a] >> 4;
+                    draw[i] = !transp || cov[i];
+                } else if (op == 3) {                          /* bitmap : most significant bit first, a row begins on a beat */
                     uint32 a = (pix_addr (g.e_sbase, g.e_spitch, 0, sy + y) + (sx + i) / 8) % GFX_SIZE;
 
                     if (!(fb[a] & (0x80 >> ((sx + i) & 7)))) {
@@ -216,9 +268,20 @@ static void engine (void)
         for (i = 0; i < w; i++) {
             uint32 a = pix_addr (g.e_dbase, g.e_dpitch, dx + i, dy + y);
 
-            if (draw[i])
-                for (j = 0; j < 3; j++)
-                    fb[(a + j) % GFX_SIZE] = rop (r, row[3 * i + j], fb[(a + j) % GFX_SIZE]);
+            if (!draw[i])
+                continue;
+            for (j = 0; j < 3; j++) {
+                uint8 *d = &fb[(a + j) % GFX_SIZE];
+
+                if (op == 3 && aa) {                    /* b + a (fg - b) in sixteenths ; b : the pixel, or BG */
+                    uint32 al = cov[i] + cov[i] / 8, f = (g.e_fg >> (8 * j)) & 0xFF;
+                    uint32 b = transp ? *d : (g.e_bg >> (8 * j)) & 0xFF;
+                    uint8 m = (uint8) ((b * (16 - al) + f * al + 8) / 16);
+
+                    *d = transp ? m : rop (r, m, *d);
+                } else
+                    *d = rop (r, row[3 * i + j], *d);
+            }
         }
     }
 }
@@ -291,6 +354,16 @@ static void screen_draw (void)
 
             if (g.ctrl & CTRL_SWAP)
                 c = (c & 0x00FF00) | (c >> 16) | ((c & 0xFF) << 16);
+            if (g.cur_en) {                             /* hardware cursor, position signed */
+                int cx = (int) x - (int16) (g.cur_xy & 0xFFFF), cy = (int) y - (int16) (g.cur_xy >> 16);
+
+                if (cx >= 0 && cx < 64 && cy >= 0 && cy < 64) {
+                    uint32 pair = (cur_img[cy * 4 + cx / 16] >> (30 - 2 * (cx & 15))) & 3;
+
+                    if (pair & 2)
+                        c = (pair & 1) ? g.cur_c1 : g.cur_c0;
+                }
+            }
             pix[(size_t) y * w + x] = vid_map_rgb_window (win, (uint8) (c >> 16), (uint8) (c >> 8), (uint8) c);
         }
     }
@@ -353,6 +426,7 @@ static uint32 gfx_rd (int reg, int hi)
     case 2: return g.start;
     case 3: return g.pitch;
     case 12: return g.frame;
+    case 14: return GFX_CAPS;
     case 15: return GFX_ID;
     case 16: return g.e_ctrl;
     case 17: return g.e_dbase;
@@ -364,7 +438,9 @@ static uint32 gfx_rd (int reg, int hi)
     case 23: return g.e_sxy;
     case 24: return g.e_fg;
     case 25: return g.e_bg;
-    case 26: return (g.e_done << 1) | (g.e_err << 2);
+    case 26: return (g.e_done << 1) | (g.e_err << 2) | (g.e_oor << 3);
+    case 32: return g.cur_en;
+    case 33: return g.cur_xy;
     case 28: return mmcm.prst | (!mmcm.prst << 1) | ((mmcm.prst && !(g.ctrl & CTRL_ENABLE)) << 3);
     case 29: return mmcm.rd;
     default: return 0;
@@ -386,7 +462,7 @@ static void gfx_wr (int reg, int hi, uint32 val)
             sim_cancel (&gfx_unit);
             g.vblank = 0;
         }
-        g.ctrl = val & 0xFF;
+        g.ctrl = val & 0x1FF;
         gfx_irq ();
         break;
     case 1:
@@ -406,10 +482,12 @@ static void gfx_wr (int reg, int hi, uint32 val)
             mmcm.reg[(val >> 16) & 0x7F] = (uint16) val;
         break;
     case 16:
-        g.e_ctrl = val & 0x7F;
+        g.e_ctrl = val & 0x2FF;
         if (val & 0x100) {                              /* the engine is never busy : no error */
             g.e_done = 0;
             engine ();
+            g.e_done = 1;
+            gfx_irq ();
         }
         break;
     case 17: g.e_dbase = val & ADDR_MASK; break;
@@ -426,7 +504,21 @@ static void gfx_wr (int reg, int hi, uint32 val)
             g.e_done = 0;
         if (val & 4)
             g.e_err = 0;
+        if (val & 8)
+            g.e_oor = 0;
+        gfx_irq ();
         break;
+    case 32: g.cur_en = val & 1; break;
+    case 33: g.cur_xy = val; break;
+    case 34: g.cur_c0 = val & 0xFFFFFF; break;
+    case 35: g.cur_c1 = val & 0xFFFFFF; break;
+    case 36: g.cur_addr = val & 0xFF; break;
+    case 37:
+        cur_img[g.cur_addr] = val;
+        g.cur_addr = (g.cur_addr + 1) & 0xFF;
+        break;
+    case 38: g.pat[0] = val; break;
+    case 39: g.pat[1] = val; break;
     default:
         break;
     }
@@ -540,7 +632,7 @@ static MTAB gfx_mod[] = {
 };
 
 static REG gfx_reg[] = {
-    { HRDATAD (CTRL, g.ctrl, 8, "CTRL") },
+    { HRDATAD (CTRL, g.ctrl, 9, "CTRL") },
     { HRDATAD (START, g.start, 22, "beat address of the first line") },
     { HRDATAD (PITCH, g.pitch, 22, "beats between two lines") },
     { DRDATAD (FRAME, g.frame, 32, "frames displayed") },

@@ -44,7 +44,7 @@
 #define COMP_ID         0x63F71001u
 #define NSLOT           16
 #define GFX_BASE        0xD00000000ULL                  /* window of the frame memory of the 63F45 */
-#define GFX_END         0xD02000000ULL
+#define GFX_END         0xD04000000ULL                  /* two views of 32 MiB : 3 and 4 bytes per pixel */
 
 extern DEVICE comp_dev;
 
