@@ -196,6 +196,8 @@ static void icap_wr (int reg, int hi, uint32 val)
         free (comp_mem);
         comp_mem = NULL;
         comp_hw_reset ();
+        if (m63f09_mt_active)                           /* the world is stopped : allocated here, not by two cores at once */
+            m63f09_comp_prepare ();
     }
 }
 
@@ -205,6 +207,17 @@ static void icap_reset (void)
 }
 
 static const m63f09_comp_slot_t icap_slot = { icap_rd, icap_wr, icap_reset, 0 };
+
+/* Before the cores run in several host threads : what would be allocated at the first use (the memory of the companion and
+   the frame memory of the 63F45) */
+void m63f09_comp_prepare (void)
+{
+    if (!m63f09_comp_present ())
+        return;
+    if (!comp_mem)
+        comp_mem = (uint8 *) calloc ((size_t) comp_mb << 20, 1);
+    (void) m63f09_gfx_ptr (0);
+}
 
 uint8 *m63f09_comp_ptr (t_addr pa)
 {

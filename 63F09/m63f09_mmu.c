@@ -77,7 +77,7 @@ typedef struct {
     uint16   task_cur, task_next, slot_sel, xtask;
     int      xslot;
     t_uint64 xaddr;
-} mmu_t;
+} __attribute__ ((aligned (64))) mmu_t;                  /* a cache line of its own : one host thread per core */
 
 static mmu_t mm[M63_MAXCORES];
 

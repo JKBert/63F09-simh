@@ -11,6 +11,9 @@ SIM = os.path.join(HERE, '..', '..', 'BIN', 'm63f09') if 'M63F09_SIM' not in os.
 A09 = os.path.expanduser('~/cvs/gcc/binutils-gdb/test/a09_reference/a09')
 CONV = os.path.join(HERE, '..', 'tools', 's09_to_elf.py')
 verbose = '-v' in sys.argv
+# the program waits for the other cores by counting turns, which needs cores of equal speed : not true of SET CPU THREADS
+# (run_threads.py runs it with longer waits)
+os.environ.pop('M63F09_THREADS', None)
 
 with tempfile.TemporaryDirectory() as d:
     shutil.copy(os.path.join(HERE, 'ipi', 'ipi.asm'), d)

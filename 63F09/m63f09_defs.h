@@ -109,7 +109,7 @@ typedef struct {
     uint8  whit;                                        /* a watchpoint was hit by the instruction : 'R' or 'W' (0 : none) */
     uint32 waddr;                                       /* its address (the form of a breakpoint address) */
     void   *pf_snap;                                    /* the copy a page fault of this instruction restores (NULL : MMU off) */
-} m63f09_core_t;
+} __attribute__ ((aligned (64))) m63f09_core_t;         /* a cache line of its own : one host thread per core (m63f09_mt.c) */
 
 extern m63f09_core_t m63f09_cores[M63_MAXCORES];
 
@@ -155,13 +155,13 @@ void m63f09_io_register (t_addr base, uint32 size, m63f09_io_rd_t rd, m63f09_io_
 /* Core clock in Hz: SET CPU FREQ=n gives the clock for the divider N = 3 of the BAC (default the 100 MHz of the hardware), the BAC
    divides it by N / 3.  The cycles of sim_interval are cycles of this clock. */
 extern t_uint64 m63f09_cpu_hz;
-extern uint32 m63f09_io_count;                         /* accesses that were not to memory (sim_instr : the fast loop stops) */
+extern __thread uint32 m63f09_io_count;                /* accesses that were not to memory (sim_instr : the fast loop stops) */
 extern t_uint64 m63f09_cpu_hz_base;
 
 /* BAC 63F81 (m63f09_bac.c): number of cores (SET CPU CORES=n, 1..8), the core that executes, routing of the interrupt lines of the
    devices (m63f09_irq: line numbers of m63f09_set_line), started cores, bus lock. */
 extern int m63f09_ncores;
-extern int m63f09_cur;
+extern __thread int m63f09_cur;                        /* one host thread per core : each has its own */
 void m63f09_irq (int line, int level);
 int m63f09_bac_started (int k);
 void m63f09_bac_lock (const m63f09_core_t *c, int on);
@@ -284,7 +284,22 @@ extern int m63f09_elf_loaded;
 extern CTAB m63f09_cmds[];
 void m63f09_view_sync (void);                         /* the registers shown by the CPU device (SET CPU VIEW) take those of the core */                              /* commands of this simulator (m63f09_gdb.c : GDB) */
 /* Cycles a device adds to the instruction being executed (the context engine holds the core during a command) */
-extern int32 m63f09_stall;
+extern __thread int32 m63f09_stall;
+extern __thread int m63f09_why;                        /* line of the last refusal of m63f09_exec.c */
+/* One host thread per core (m63f09_mt.c, SET CPU THREADS ; design : THREADS.md) */
+extern int m63f09_mt_active;                           /* a run with several threads is in progress */
+extern __thread int m63f09_mt_held;                    /* this thread holds the monitor */
+t_stat m63f09_mt_run (t_uint64 *sys_now, t_uint64 *icount);
+void m63f09_mt_set_line (m63f09_core_t *c, int line, int level);
+void m63f09_mt_reset (void);
+int m63f09_mt_io_begin (t_addr pa, int wr);
+void m63f09_mt_io_end (int how);
+void m63f09_mt_bus_begin (int k);
+void m63f09_mt_bus_end (int k, int held);
+void m63f09_mt_excl (int on);
+void m63f09_exec_init (void);                          /* m63f09_exec.c : the decoding tables */
+void m63f09_comp_prepare (void);                       /* m63f09_comp.c : the memories, before the threads */
+uint8 *m63f09_host_ptr (t_addr pa, int wr);            /* m63f09_cpu.c : the byte of a memory at pa, or NULL */
 /* Interleaving of the cores (m63f09_co.c, SET CPU INTERLEAVE) : 0 between instructions, 1 between the bus accesses by the time of
    each core, 2 between the bus accesses at random (seeded) */
 extern int m63f09_interleave;

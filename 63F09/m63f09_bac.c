@@ -112,7 +112,7 @@ extern UNIT acia0_units[2], dma_unit, mmu_unit[];
 extern DEVICE cpu_dev, bac_dev;
 
 int m63f09_ncores = 2;                                  /* NCPUS of SoC.vhd */
-int m63f09_cur = 0;                                     /* the core that executes (the bus master seen by the devices) */
+__thread int m63f09_cur = 0;                            /* the core that executes (the bus master seen by the devices) */
 t_uint64 m63f09_cpu_hz_base = 100000000ULL;             /* SET CPU FREQ: the clock for N = 3 */
 
 /* register index of a line of m63f09_set_line */
@@ -216,11 +216,16 @@ void m63f09_irq (int line, int level)
 void m63f09_bac_lock (const m63f09_core_t *c, int on)
 {
     int k = c->id;
+    int mt = m63f09_mt_active && !m63f09_mt_held;
 
+    if (mt)
+        m63f09_mt_bus_begin (k);                        /* several host threads : the others stop */
     if (on)
         bac.lock = k;
     else if (bac.lock == k)
         bac.lock = -1;
+    if (mt)
+        m63f09_mt_bus_end (k, bac.lock == k);
 }
 
 int m63f09_bac_lock_owner (void)

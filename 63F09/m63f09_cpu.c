@@ -85,6 +85,7 @@ static void view_in (void)
    generator starts again from the seed at each reset, so a run is reproducible) */
 int m63f09_interleave = 0;
 static t_uint64 seed = 1, rnd = 1;
+static int threads = 0;                                 /* SET CPU THREADS : one host thread per core (m63f09_mt.c) */
 
 /* Architecture used by the disassembler: 0 = the one of the current MD, else an M63_OPCODE_ARCH_* bit */
 static uint16 dis_arch = 0;
@@ -106,7 +107,7 @@ uint16 m63f09_dis_arch (void)
 /* Physical memory ----------------------------------------------------------------------------------------------- */
 
 t_uint64 m63f09_cpu_hz = 100000000ULL;
-uint32 m63f09_io_count = 0;                             /* accesses that were not to memory (devices, windows of the AMC) */
+__thread uint32 m63f09_io_count = 0;                    /* accesses that were not to memory (devices, windows of the AMC) */
 static t_uint64 icount = 0;                             /* instructions executed, every core (register ICOUNT) */
 
 #define M63_MAXIO   32
@@ -166,14 +167,25 @@ static uint8 *map_byte (t_addr pa, int for_write_dbg, int for_write)
     return NULL;                                        /* devices and MMU registers */
 }
 
+uint8 *m63f09_host_ptr (t_addr pa, int wr)
+{
+    return map_byte (pa, 0, wr);
+}
+
 int m63f09_read8 (t_addr pa, uint8 *val)
 {
     uint8 *p = map_byte (pa, 0, 0);
     int k;
 
     if (p) {
-        *val = *p;
+        *val = __atomic_load_n (p, __ATOMIC_ACQUIRE);   /* another core may write it (m63f09_mt.c) */
         return 0;
+    }
+    if (m63f09_mt_active && !m63f09_mt_held) {          /* a device, from a core in its own thread : the monitor */
+        int how = m63f09_mt_io_begin (pa, 0), r = m63f09_read8 (pa, val);
+
+        m63f09_mt_io_end (how);
+        return r;
     }
     m63f09_io_count++;                                  /* not memory : the fast loop of sim_instr gives the hand back */
     if ((pa & PA_MASK) < PA_RAM_BASE && m63f09_amc_any && m63f09_amc_byte_side (pa & PA_MASK))
@@ -197,8 +209,14 @@ int m63f09_write8 (t_addr pa, uint8 val)
     int k;
 
     if (p) {
-        *p = val;
+        __atomic_store_n (p, val, __ATOMIC_RELEASE);
         return 0;
+    }
+    if (m63f09_mt_active && !m63f09_mt_held) {
+        int how = m63f09_mt_io_begin (pa, 1), r = m63f09_write8 (pa, val);
+
+        m63f09_mt_io_end (how);
+        return r;
     }
     m63f09_io_count++;
     if ((pa & PA_MASK) < PA_RAM_BASE && m63f09_amc_any && m63f09_amc_byte_side (pa & PA_MASK))
@@ -412,6 +430,20 @@ static t_stat cpu_set_seed (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
     return SCPE_OK;
 }
 
+static t_stat cpu_set_threads (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
+{
+    if (cptr != NULL)
+        return SCPE_ARG;
+    threads = val;
+    return SCPE_OK;
+}
+
+static t_stat cpu_show_threads (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
+{
+    fprintf (st, threads ? "one host thread per core (not reproducible)\n" : "cores interleaved in one host thread\n");
+    return SCPE_OK;
+}
+
 static t_stat cpu_set_hist (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
 {
     t_stat r;
@@ -526,6 +558,10 @@ static t_stat cpu_reset (DEVICE *dptr)
     {
         static int first = 1;                           /* test aid : M63F09_INTERLEAVE=ACCESS or RANDOM[:seed] is the default */
         const char *e = getenv ("M63F09_INTERLEAVE");
+        const char *t = getenv ("M63F09_THREADS");      /* and M63F09_THREADS=1 : SET CPU THREADS */
+
+        if (first && t != NULL && !strcmp (t, "1"))
+            threads = 1;
 
         if (first && e != NULL) {
             if (!strncmp (e, "ACCESS", 6))
@@ -553,6 +589,7 @@ static t_stat cpu_reset (DEVICE *dptr)
     sim_brk_types = SWMASK ('E') | M63_WATCH_TYPES;     /* E : execution ; R, W : data read or written (watchpoints) */
     sim_brk_dflt = SWMASK ('E');
     m63f09_view_sync ();
+    m63f09_mt_reset ();                                 /* a reset during a run with several threads (watchdog) */
     return SCPE_OK;
 }
 
@@ -664,8 +701,8 @@ static t_stat cpu_show_cores (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
         for (k = 0; k < m63f09_ncores; k++) {
             const m63f09_core_t *c = &m63f09_cores[k];
 
-            fprintf (st, "\n  core %d %-7s PC=%08X S=%08X U=%08X X=%08X Y=%08X D=%02X%02X W=%02X%02X CC=%02X MD=%02X%s cycles=%llu", k,
-                     m63f09_bac_started (k) ? "started" : "stopped", c->pc, c->s, c->u, c->x, c->y, c->a, c->b, c->e, c->f, c->cc, c->md,
+            fprintf (st, "\n  core %d %-7s PC=%08X S=%08X U=%08X X=%08X Y=%08X V=%08X D=%02X%02X W=%02X%02X CC=%02X MD=%02X%s cycles=%llu", k,
+                     m63f09_bac_started (k) ? "started" : "stopped", c->pc, c->s, c->u, c->x, c->y, c->v, c->a, c->b, c->e, c->f, c->cc, c->md,
                      c->wait == WAIT_CWAI ? " CWAI" : c->wait == WAIT_SYNC ? " SYNC" : "", (unsigned long long) c->now);
         }
         if (m63f09_bac_lock_owner () >= 0)
@@ -748,6 +785,10 @@ MTAB cpu_mod[] = {
       &cpu_show_interleave, NULL, "Where the cores interleave : between instructions (default), between bus accesses (by time, or at random)" },
     { MTAB_XTD | MTAB_VDV | MTAB_NMO, 0, NULL, "SEED", &cpu_set_seed, NULL, NULL,
       "SEED=n : seed of INTERLEAVE=RANDOM (taken again at each reset)" },
+    { MTAB_XTD | MTAB_VDV | MTAB_NMO | MTAB_SHP, 1, "THREADS", "THREADS", &cpu_set_threads, &cpu_show_threads, NULL,
+      "One host thread per core (breakpoints, STEP, HISTORY, INTERLEAVE : interleaved)" },
+    { MTAB_XTD | MTAB_VDV | MTAB_NMO, 0, NULL, "NOTHREADS", &cpu_set_threads, NULL, NULL,
+      "Cores interleaved in one thread, reproducible (default)" },
     { MTAB_XTD | MTAB_VDV | MTAB_NMO | MTAB_SHP, 0, "HISTORY", "HISTORY[=n]", &cpu_set_hist, &cpu_show_hist, NULL,
       "SET : keep the last n instructions (0 : off ; without n : clear) ; SHOW [=n] : the last n" },
     { MTAB_XTD | MTAB_VDV, 0, "IDLE", "IDLE", &sim_set_idle, &sim_show_idle, NULL,
@@ -814,7 +855,7 @@ static void report_unimpl (m63f09_core_t *c)
     for (n = 0; n < M63_MAXINSN; n++)
         if (m63f09_read8 (fetch_pa (c, c->pc + n), &buf[n]))
             break;
-    { extern int m63f09_why; sim_printf ("Not implemented or illegal (m63f09_exec.c:%d) at PC=%08X: ", m63f09_why, c->pc); }
+    sim_printf ("Not implemented or illegal (m63f09_exec.c:%d) at PC=%08X: ", m63f09_why, c->pc);
     m63f09_disasm (stdout, c->pc, buf, n, m63f09_arch_of_md (c->md), (c->md & MD_32) != 0);
     sim_printf ("\n");
 }
@@ -897,6 +938,17 @@ t_stat sim_instr (void)
     view_in ();                                         /* the registers changed by DEPOSIT */
     for (k = 0; k < m63f09_ncores; k++)
         m63f09_cores[k].whit = 0;
+
+    /* SET CPU THREADS : what needs the cores one instruction at a time (STEP, breakpoints, history, INTERLEAVE, one core)
+       stays with the interleaved scheduler below */
+    if (threads && m63f09_ncores > 1 && steps == 0 && sim_step == 0 && m63f09_step_core < 0 && !m63f09_interleave
+            && !hist_n && !sim_brk_summ) {
+        reason = m63f09_mt_run (&sys_now, &icount);
+        if (reason == STOP_UNIMPL)
+            report_unimpl (&m63f09_cores[m63f09_cur]);
+        m63f09_view_sync ();
+        return reason;
+    }
 
     while (reason == SCPE_OK) {
         m63f09_core_t *c = NULL, *cand[M63_MAXCORES];

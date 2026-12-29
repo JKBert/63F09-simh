@@ -43,15 +43,15 @@
 #define M63_RTL_ADCR8_NO_CARRY 0
 #endif
 
-int m63f09_why;                                         /* line of the last refusal (debugging aid) */
+__thread int m63f09_why;                                /* line of the last refusal (debugging aid) */
 #define UNIMPL()        (m63f09_why = __LINE__, STOP_UNIMPL)
 
 /* A TRAP is not a stop of the simulator: step_inner returns STOP_TRAP_INT and the cause, m63f09_step then takes the exception.
    The PC pushed is the one of the decoder when the cause is found (to be checked against the RTL). */
 #define STOP_TRAP_INT   100
-static uint32 trap_pc;
-static int trap_cause;                                  /* 1 illegal instruction, 2 division by 0 */
-static int priv_viol;                                   /* privileged operation out of ring 0: TRAP after the instruction */
+static __thread uint32 trap_pc;                         /* of the instruction in progress in this host thread */
+static __thread int trap_cause;                         /* 1 illegal instruction, 2 division by 0 */
+static __thread int priv_viol;                          /* privileged operation out of ring 0: TRAP after the instruction */
 #define TRAP_ILL()      (trap_pc = x->pc, trap_cause = 1, STOP_TRAP_INT)
 #define TRAP_DIV()      (trap_pc = x->pc, trap_cause = 2, STOP_TRAP_INT)
 
@@ -214,6 +214,13 @@ static void build_tables (void)
     dtab_ready = 1;
 }
 
+/* Before the cores run in several host threads : the tables are built by one */
+void m63f09_exec_init (void)
+{
+    if (!dtab_ready)
+        build_tables ();
+}
+
 /* ---------------------------------------------------------------------------------------------------------------- */
 /* Execution context                                                                                                 */
 /* ---------------------------------------------------------------------------------------------------------------- */
@@ -321,8 +328,9 @@ static inline uint8 rd8k (ctx_t *x, uint32 la, int kind)
     if (!x->mm) {
         const uint8 *p = m63f09_fast_rd (la_to_pa (x, la));
 
+        /* acquire and release : ordinary moves on x86-64, and the order of the accesses of a core is kept for the others */
         if (p != NULL)
-            return *p;
+            return __atomic_load_n (p, __ATOMIC_ACQUIRE);
     }
     return rd8k_slow (x, la, kind);
 }
@@ -376,7 +384,7 @@ static inline void wr8 (ctx_t *x, uint32 la, uint8 v)
         uint8 *p = m63f09_fast_wr (la_to_pa (x, la));
 
         if (p != NULL) {
-            *p = v;
+            __atomic_store_n (p, v, __ATOMIC_RELEASE);
             return;
         }
     }
@@ -411,7 +419,7 @@ static inline uint8 f8 (ctx_t *x)
 
     if (x->fp != NULL && x->pc == x->fpc && x->fpc != x->fend) {
         x->nacc++;
-        v = *x->fp++;
+        v = __atomic_load_n (x->fp++, __ATOMIC_ACQUIRE);
         x->fpc++;
         x->fic = 0;
         x->pc = (x->pc + 1) & x->amask;
@@ -1076,6 +1084,10 @@ void m63f09_set_line (m63f09_core_t *c, int line, int level)
 {
     uint32 bit = 1u << line;
 
+    if (m63f09_mt_active) {                             /* the core belongs to its thread : through its mailbox */
+        m63f09_mt_set_line (c, line, level);
+        return;
+    }
     if (level && !(c->irq_lines & bit)) {
         if (line == M63_LINE_NMI)
             c->nmi_pend = 1;
@@ -1877,6 +1889,45 @@ static int do_fpu (ctx_t *x, const m63f09_op_t *row)
     return UNIMPL ();
 }
 
+/* CASB when the cores run in several host threads : one compare and exchange of the host on the byte.  A register or the
+   ROM : the world is stopped around the read and the write. */
+static void casb_mt (ctx_t *x, uint32 ea)
+{
+    t_addr pa;
+    uint8 *p, t = 0;
+    t_uint64 res = 0;
+
+    pa = xl (x, ea, MMU_READ);
+    if (x->stop)
+        return;
+    p = m63f09_host_ptr (pa, 0);
+    if (p == NULL || m63f09_host_ptr (pa, 1) == NULL) {
+        m63f09_mt_excl (1);
+        t = rd8 (x, ea);
+        if (!x->stop && t == x->c->a)
+            wr8 (x, ea, x->c->b);
+        m63f09_mt_excl (0);
+        if (x->stop)
+            return;
+    } else {
+        t = __atomic_load_n (p, __ATOMIC_SEQ_CST);
+        if (t == x->c->a) {
+            pa = xl (x, ea, MMU_WRITE);                 /* the right to write is asked only for a write */
+            if (x->stop)
+                return;
+            p = m63f09_host_ptr (pa, 1);
+            if (p != NULL) {
+                uint8 expected = x->c->a;
+
+                if (!__atomic_compare_exchange_n (p, &expected, x->c->b, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST))
+                    t = expected;                       /* another core came first : what it wrote is what is read */
+            }
+        }
+    }
+    alu_binop (x, O_CMP, t, x->c->a, 1, &res);
+    x->c->a = t;
+}
+
 /* Returns 0 and the cycles in *cycles, or a stop code (the PC then stays on the instruction) */
 static int step_inner (m63f09_core_t *c, int *cycles)
 {
@@ -2189,6 +2240,10 @@ static int step_inner (m63f09_core_t *c, int *cycles)
                         return TRAP_ILL ();             /* 32-bit state only */
                     ea = get_ea (x, row, 1);
                     if (x->stop) return x->stop;
+                    if (m63f09_mt_active) {
+                        casb_mt (x, ea);
+                        break;
+                    }
                     t = rd8 (x, ea);
                     if (x->stop) return x->stop;
                     alu_binop (x, O_CMP, t, c->a, 1, &res);
@@ -2319,7 +2374,7 @@ static int step_core (m63f09_core_t *c, int *cycles)
     return r;
 }
 
-int32 m63f09_stall = 0;
+__thread int32 m63f09_stall = 0;
 
 int m63f09_step (m63f09_core_t *c, int *cycles)
 {

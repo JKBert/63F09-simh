@@ -41,6 +41,7 @@ def run(tmp, elf, mode, seed, addr, n):
                          % (mode, seed, elf, out, addr, addr + n - 1))
     env = dict(os.environ)
     env.pop('M63F09_INTERLEAVE', None)
+    env.pop('M63F09_THREADS', None)                    # the deterministic scheduler is what is tested (run_threads.py : threads)
     r = subprocess.run([SIM, ini], capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL, env=env)
     if verbose:
         print(r.stdout[-300:])
