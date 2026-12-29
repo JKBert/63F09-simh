@@ -83,7 +83,8 @@ static int mouse_dx, mouse_dy, mouse_btn, mouse_sent;
 static struct {
     int stage;                          /* 0 : waits for a CBW ; 1 : data ; 2 : the CSW is due */
     int in, write;
-    uint32 tag, left, lba, at, residue;
+    uint32 tag, left, at, residue;
+    t_uint64 lba;                       /* of the next block */
     uint8 status, key, asc;
     uint8 data[SECTOR];
     int have;                           /* bytes of data : read, what is ready ; write, what is received */
@@ -367,12 +368,23 @@ static void put_be32 (uint8 *p, uint32 v)
     p[3] = (uint8) v;
 }
 
-static uint32 disk_blocks (void)
+static t_uint64 disk_blocks (void)
 {
-    return (usb_unit[1].flags & UNIT_ATT) ? (uint32) (sim_fsize_ex (usb_unit[1].fileref) / SECTOR) : 0;
+    return (usb_unit[1].flags & UNIT_ATT) ? (t_uint64) sim_fsize_ex (usb_unit[1].fileref) / SECTOR : 0;
 }
 
-/* the next block of a READ (10) */
+/* n bytes of a command block, the high one first */
+static t_uint64 get_be (const uint8 *p, int n)
+{
+    t_uint64 v = 0;
+    int i;
+
+    for (i = 0; i < n; i++)
+        v = (v << 8) | p[i];
+    return v;
+}
+
+/* the next block of a READ (10) or (16) */
 static int disk_sector (void)
 {
     sim_fseeko (usb_unit[1].fileref, (t_offset) ms.lba * SECTOR, SEEK_SET);
@@ -385,8 +397,11 @@ static int disk_sector (void)
 /* the SCSI command of a CBW : what the data phase will carry */
 static void disk_command (const uint8 *c, uint32 length)
 {
-    uint32 lba = ((uint32) c[2] << 24) | (c[3] << 16) | (c[4] << 8) | c[5], n = ((uint32) c[7] << 8) | c[8];
-    uint32 blocks = disk_blocks (), size = 0;
+    int wide = (c[0] == 0x88) || (c[0] == 0x8A);            /* (16) : 64 bits of address, 32 of length */
+    t_uint64 lba = wide ? get_be (c + 2, 8) : get_be (c + 2, 4);
+    t_uint64 n = wide ? get_be (c + 10, 4) : get_be (c + 7, 2);
+    t_uint64 blocks = disk_blocks ();
+    uint32 size = 0;
 
     ms.status = 0;
     ms.write = 0;
@@ -415,21 +430,28 @@ static void disk_command (const uint8 *c, uint32 length)
         ms.asc = 0x3A;
     }
     else if (c[0] == 0x25) {                                /* READ CAPACITY (10) */
-        put_be32 (ms.data, blocks - 1);
+        put_be32 (ms.data, (blocks - 1 > 0xFFFFFFFF) ? 0xFFFFFFFF : (uint32) (blocks - 1));
         put_be32 (ms.data + 4, SECTOR);
         size = 8;
         ms.have = (int) size;
     }
-    else if (c[0] == 0x28 || c[0] == 0x2A) {                /* READ, WRITE (10) */
-        if (lba > blocks || n > blocks - lba) {
+    else if (c[0] == 0x9E && (c[1] & 0x1F) == 0x10) {       /* READ CAPACITY (16) */
+        put_be32 (ms.data, (uint32) ((blocks - 1) >> 32));
+        put_be32 (ms.data + 4, (uint32) (blocks - 1));
+        put_be32 (ms.data + 8, SECTOR);
+        size = 32;
+        ms.have = (int) size;
+    }
+    else if (c[0] == 0x28 || c[0] == 0x2A || wide) {        /* READ, WRITE (10), (16) */
+        if (lba > blocks || n > blocks - lba || n > 0x7FFFFFFF / SECTOR) {
             ms.status = 1;
             ms.key = 5;
             ms.asc = 0x21;
         }
         else {
             ms.lba = lba;
-            ms.write = c[0] == 0x2A;
-            size = n * SECTOR;
+            ms.write = c[0] == 0x2A || c[0] == 0x8A;
+            size = (uint32) n * SECTOR;
         }
     }
     else if (c[0] != 0x00) {                                /* TEST UNIT READY is done */
