@@ -52,8 +52,11 @@ __thread int m63f09_why;                                /* line of the last refu
 static __thread uint32 trap_pc;                         /* of the instruction in progress in this host thread */
 static __thread int trap_cause;                         /* 1 illegal instruction, 2 division by 0 */
 static __thread int priv_viol;                          /* privileged operation out of ring 0: TRAP after the instruction */
-#define TRAP_ILL()      (trap_pc = x->pc, trap_cause = 1, STOP_TRAP_INT)
-#define TRAP_DIV()      (trap_pc = x->pc, trap_cause = 2, STOP_TRAP_INT)
+/* a page fault already met wins : the byte read is then meaningless (an instruction crossing into a page not mapped
+   yet gave an illegal instruction, or a divisor not mapped a division by zero) */
+#define TRAP_INT(n)     (x->stop == STOP_PF_INT ? STOP_PF_INT : (trap_pc = x->pc, trap_cause = (n), STOP_TRAP_INT))
+#define TRAP_ILL()      TRAP_INT (1)
+#define TRAP_DIV()      TRAP_INT (2)
 
 /* Register identifiers: the TFR/EXG nibbles, then O (not encodable) */
 enum { R_D, R_X, R_Y, R_U, R_S, R_PC, R_W, R_V, R_A, R_B, R_CC, R_DP, R_Q, R_DS, R_E, R_F, R_O, R_NONE };

@@ -158,6 +158,30 @@ def sc_pf():
                                                                        0x00, 0x00, 0x70, 0x00, 0x40]))]
 
 
+def straddle_prog():
+    """An instruction whose third byte (the one of the scaled index, LDA B*1,X) is in a page not mapped yet : TRAP on the page fault,
+    the handler maps the page and returns, the instruction is replayed.  The byte which could not be read must not be decoded
+    (SIMH took it for an illegal scale : illegal instruction instead of the page fault)."""
+    body = PRELUDE + common_maps([0])
+    body += mapping(0, 0xFFFF8000, 0xFFFFF8, AM | X | R)
+    body += mapping(0, 0x00005000, 0xFFFFC6, AM | X | R)
+    # the code, written through the identity map : LDA B*1,X (A6 8F 01) at $5FFE, then RTS
+    body += '\t\tCLR\t\t>RES+1\n\t\tLDD\t\t#$A68F\n\t\tSTD\t\t>$FFFC6FFE\n\t\tLDD\t\t#$0139\n\t\tSTD\t\t>$FFFC7000\n'
+    body += '\t\tLDA\t\t#$5A\n\t\tSTA\t\t>$FFFC0300\n\t\tLDA\t\t#$80\n\t\tSTA\t\t>RING\n'
+    body += '\t\tLDX\t\t#$FFFC0300\n\t\tCLRA\n\t\tCLRB\n\t\tJSR\t\t>$00005FFE\n\t\tSTA\t\t>RES\n'
+    body += '\t\tLDA\t\t#$33\n\t\tSTA\t\t>RES+3\nEND\t\tBRA\t\tEND\n'
+    body += '\t\tORG\t\t$FFFF8000\n\t\tINC\t\t>RES+1\n\t\tLDA\t\t>STATUS\n\t\tSTA\t\t>RES+2\n\t\tLDQ\t\t>FADDR\n\t\tSTQ\t\t>RES+4\n'
+    body += '\t\tLDQ\t\t#$00006000\n\t\tSTQ\t\t>TAG_STAGING\n\t\tLDQ\t\t#$0DFFFFC7\n\t\tSTQ\t\t>IND_RING0\n\t\tRTI\n'
+    return body + EQUS + vect_with({0x18: '$8000'})
+
+
+@scenario('straddle')
+def sc_straddle():
+    # RES+0 = the byte read by the replayed instruction ; RES+1 = one fault ; RES+2 = STATUS, not mapped ; RES+3 = done ;
+    # RES+4..7 = the address of the fault
+    return [('instruction across an unmapped page', straddle_prog(), bytes([0x5A, 0x01, 0x01, 0x33, 0x00, 0x00, 0x60, 0x00]))]
+
+
 def tfmpf_prog(back):
     """An overlapping TFM of 16 bytes which meets an unmapped page after 7 : the handler maps it and returns, and the copy goes on
     with the byte which failed (starting it over would shift what is already copied a second time).  The bytes $5FF0..$600F hold
