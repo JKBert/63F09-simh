@@ -720,7 +720,8 @@ static t_stat comp_set_mem (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
 
     if (!cptr)
         return SCPE_ARG;
-    mb = get_uint (cptr, 10, 4096, &r);
+    /* 40 GB, the largest DDR4 ; the host gives only what is touched */
+    mb = get_uint (cptr, 10, 40960, &r);
     if (r != SCPE_OK || mb == 0)
         return SCPE_ARG;
     free (comp_mem);
