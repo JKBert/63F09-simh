@@ -129,8 +129,9 @@ Répertoire **`63F09/`** ajouté à ce dépôt (aucun fichier amont modifié, sa
   son compteur de cycles, resynchronisé par barrière à chaque quantum (écart borné, plus déterministe). À faire après M5
   (+4 à 8 jours) et seulement après avoir mesuré le mode (a).
 - **MMU** : une instance par cœur ; micro-TLB à correspondance directe devant les 64 indirections, vieillissement LRU
-  reproduit exactement (algorithme à relever dans `63F29.vhd`) ; restauration de l'état d'une instruction fautive (registres
-  validés **après** l'accès mémoire).
+  reproduit exactement (algorithme à relever dans `63F29.vhd` : depuis le 31 décembre 2026, les âges de l'anneau
+  n'augmentent qu'au chargement d'une page, un accès remet seulement à zéro l'âge de l'entrée utilisée) ;
+  restauration de l'état d'une instruction fautive (registres validés **après** l'accès mémoire).
 - **FPU** : commencer avec `<fenv.h>` de l'hôte (x86-64 SSE) pour flags, arrondis et FMA ; basculer sur Berkeley softfloat
   seulement si l'émulateur RTL révèle des écarts (NaN, drapeaux).
 - **Compagnon FPGA** (écran, réseau, audio I2S ; interface **pas encore spécifiée**) : bibliothèque C autonome (lecture/écriture

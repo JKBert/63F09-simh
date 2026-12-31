@@ -261,15 +261,8 @@ int m63f09_mmu_xlate (const m63f09_core_t *c, uint32 la, int kind, uint32 pos, t
         else
             code = (p & (1u << 24)) ? -1 : 8;
         if (code < 0) {
-            if (!(p & (1u << 27))) {                    /* ageing: the entry used goes to 0, the others of the ring age */
-                int k;
-
-                for (k = 0; k < NENT; k++)
-                    if (k == idx)
-                        m->lru[m->cur][k] = 0;
-                    else if (m->lru[m->cur][k] != 0xFF)
-                        m->lru[m->cur][k]++;
-            }
+            if (!(p & (1u << 27)))                      /* the entry used goes to 0 ; the others age at a load only */
+                m->lru[m->cur][idx] = 0;
             *pa = phys (p, la);
             return 0;
         }
