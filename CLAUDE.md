@@ -576,6 +576,9 @@ compagnon, `LINK_EN` reste à 0).
 **Écran : dessin limité par son coût** (2026-12-23) : dessiner 1920x1080 à chaque trame prenait plus d'une trame d'hôte, l'étalonnage de SCP
 rapprochait alors les trames et la simulation n'avançait plus (6 400 instructions/s, console muette). Après un dessin, le suivant attend
 trois fois sa durée (`screen_refresh`, `m63f09_gfx.c`) : la fenêtre peut donc retarder d'une fraction de seconde sur la mémoire d'image.
+À l'arrêt de la simulation, l'écran est redessiné (`m63f09_gfx_flush`, appelé à la sortie de `sim_instr`, 2026-12-31) : sans cela, un
+programme qui écrit puis s'arrête aussitôt laissait à la fenêtre, et à `SCREENSHOT`, une image ancienne (essais d'écran en échec par
+intermittence sur une machine chargée).
 
 **ACIA, FIFO du 63F50** (2026-12-23) : les huit registres d'extension (`$FFFEE008`, `$FFFEE010`) sont modélisés (FIFO de 32 caractères,
 seuils, délai, `AFE` : `RTS_n` retient l'entrée ; `CTS_n` toujours actif). Sans eux, un programme qui écrivait `FCTL` arrêtait le

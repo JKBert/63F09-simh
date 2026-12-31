@@ -373,9 +373,18 @@ static void screen_draw (void)
         vid_refresh_window (win);
     }
 }
+
+/* The simulation stops: the screen shows what the memory holds, whatever frames were skipped (screen_refresh) and even if the
+   program has written after the last one.  Otherwise the window, and a SCREENSHOT, keep an older picture. */
+void m63f09_gfx_flush (void)
+{
+    if (win)
+        screen_draw ();
+}
 #else
 static void screen_close (void) { }
 static void screen_draw (void) { }
+void m63f09_gfx_flush (void) { }
 #endif
 
 /* The two parts of a frame : the displayed lines, then the vertical blanking */

@@ -203,6 +203,7 @@ void m63f09_comp_slot (int slot, const m63f09_comp_slot_t *ops);
 void m63f09_comp_irq (int slot, int level);         /* the bit of the slot in the word of the sources */
 /* 63F45 (m63f09_gfx.c) : the byte of the frame memory at offset off of its window */
 uint8 *m63f09_gfx_ptr (t_addr off);
+void m63f09_gfx_flush (void);                           /* draws the screen as it is, when the simulation stops */
 /* 63F45 : the byte off of the EDID of the screen (SET GFX MONITOR), -1 when there is none */
 int m63f09_gfx_edid (unsigned off);
 /* The masters of the memory of the companion : n bytes at its address a (out of the memory : reads $FF, writes lost) */

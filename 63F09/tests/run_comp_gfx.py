@@ -92,7 +92,12 @@ def program(seed):
     body += reg(2, 0) + reg(0, 1)
     body += ('WAIT\t\tLDA\t\t>GFX+99\n\t\tCMPA\t#3\n\t\tBLO\t\tWAIT\n'          # 3 frames
              '\t\tLDQ\t\t>GFX+120\n\t\tSTQ\t\t>RES\n\t\tLDQ\t\t>GFX+8\n\t\tSTQ\t\t>RES+4\n'
-             '\t\tLDQ\t\t>GFX+208\n\t\tSTQ\t\t>RES+8\nEND\t\tBRA\t\tEND\n')
+             '\t\tLDQ\t\t>GFX+208\n\t\tSTQ\t\t>RES+8\n')
+    # a pixel written after the last frame drawn, then the program stops at once : the stop must show it
+    for a in range(addr(1, 1), addr(2, 1)):
+        fb[a] ^= 0xFF
+        body += '\t\tLDA\t\t#$%02X\n\t\tSTA\t\t>FB+%d\n' % (fb[a], a)
+    body += 'END\t\tBRA\t\tEND\n'
     equ = 'LCTRL\tEQU\t$FFFE1021\nGFX\tEQU\t$FFFC1000\nFB\tEQU\t$FFFC3000\n'
     return body + M.EQUS + equ + M.VECT, fb
 

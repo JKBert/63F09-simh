@@ -947,6 +947,7 @@ t_stat sim_instr (void)
         if (reason == STOP_UNIMPL)
             report_unimpl (&m63f09_cores[m63f09_cur]);
         m63f09_view_sync ();
+        m63f09_gfx_flush ();
         return reason;
     }
 
@@ -1081,5 +1082,6 @@ t_stat sim_instr (void)
         }
     m63f09_co_drain = 0;
     m63f09_view_sync ();
+    m63f09_gfx_flush ();
     return reason;
 }
